@@ -1,0 +1,16 @@
+.gradle/
+.gradle-home/
+.idea/
+**/build/
+signing/
+local.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+*.iml
+.externalNativeBuild/
+.cxx/
+
+# Locally generated cross-client test fixtures
+/fixtures/*.json

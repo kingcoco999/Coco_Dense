@@ -6,8 +6,8 @@ module.exports = {
   isWindows: false,
   appUserModelId: "",
   biometricLabel: "Touch ID",
-  biometricPromptEnable: "启用 Coco Dense 的 Touch ID 解锁",
-  biometricPromptUnlock: "使用 Touch ID 解锁 Coco Dense",
+  biometricPromptEnable: "启用 Coco_Dense 的 Touch ID 解锁",
+  biometricPromptUnlock: "使用 Touch ID 解锁 Coco_Dense",
   iconPath: path.join(__dirname, "..", "..", "assets", "app-icon.png"),
   browserWindow: {
     frame: false,
@@ -21,6 +21,7 @@ module.exports = {
     icon: "assets/app-icon.icns",
     category: "public.app-category.productivity",
     target: ["dmg", "zip"],
-    identity: null,
+    identity: "-",
+    hardenedRuntime: false,
   },
 };

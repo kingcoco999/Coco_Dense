@@ -1,7 +1,7 @@
 {
   "appId": "com.coco.cocodense",
-  "productName": "Coco Dense",
-  "compression": "store",
+  "productName": "Coco_Dense",
+  "compression": "normal",
   "files": [
     "shared/**/*",
     "platforms/**/*",
@@ -10,9 +10,6 @@
     "main.js",
     "preload.js"
   ],
-  "electronDownload": {
-    "mirror": "https://npmmirror.com/mirrors/electron/"
-  },
   "directories": {
     "output": "dist"
   }

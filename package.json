@@ -1,24 +1,39 @@
 {
   "name": "coco-dense",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder",
+    "test": "node --test \"tests/*.test.js\"",
+    "bench:list": "node scripts/benchmark-list.js",
+    "bench:search": "node scripts/benchmark-search.js",
+    "dist": "electron-builder --config shared/build/common.json --publish never",
     "dist:mac": "electron-builder --config platforms/mac/builder.json --mac dmg zip",
     "dist:mac:dir": "electron-builder --config platforms/mac/builder.json --mac dir",
     "dist:win": "electron-builder --config platforms/win/builder.json --win nsis",
-    "dist:local": "powershell -ExecutionPolicy Bypass -File build-local.ps1",
-    "dist:unpacked": "powershell -ExecutionPolicy Bypass -File build-unpacked.ps1",
-    "icon:mac": "bash scripts/make-mac-icon.sh"
+    "dist:local": "npm run dist:win -- --x64 --publish never",
+    "dist:unpacked": "electron-builder --config platforms/win/builder.json --win dir --x64 --publish never",
+    "icon:mac": "powershell -ExecutionPolicy Bypass -File assets/rebuild-icon.ps1",
+    "dist:win:zip": "electron-builder --config platforms/win/builder.json --win zip --x64 --publish never"
   },
   "devDependencies": {
-    "electron": "^34.1.0",
-    "electron-builder": "^24.13.3",
-    "rcedit": "^5.0.2"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "jsdom": "31.3.0"
   },
   "dependencies": {
     "pinyin-pro": "^3.28.1"
+  },
+  "productName": "Coco_Dense",
+  "description": "本地优先的跨平台密码与资料保险箱",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "overrides": {
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "minimatch@>=7.0.0 <11.0.8": "11.0.28",
+    "cross-spawn@^7": "7.1.1",
+    "tar@^7": "8.2.3"
   }
 }

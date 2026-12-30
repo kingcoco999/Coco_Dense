@@ -1,0 +1,144 @@
+name: Verify desktop and Android
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm audit --audit-level=high
+      - if: runner.os == 'Windows'
+        run: npm run dist:win -- --x64 --publish never
+      - if: runner.os == 'macOS'
+        run: |
+          npm run dist:mac:dir -- --arm64 --publish never
+          version=$(node -p 'require("./package.json").version')
+          ditto -c -k --keepParent "dist/mac-arm64/Coco_Dense.app" "dist/Coco_Dense-$version-mac-arm64.zip"
+      - name: Compare packaged application with source and check for stray data
+        run: node scripts/verify-app.cjs
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macOS-arm64-unsigned
+          path: dist/*-mac-arm64.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-x64-unsigned
+          path: dist/*.exe
+          retention-days: 7
+          if-no-files-found: error
+      - name: Exercise production login, save, lock and reopen on a temporary profile
+        run: node scripts/native-smoke.cjs --roundtrip
+      - name: Exercise native windows with isolated fixture data
+        env:
+          DENSE_CAPTURE_MOTION: ${{ runner.os == 'Windows' }}
+        run: node scripts/native-smoke.cjs --capture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UI-${{ runner.os }}
+          path: artifacts/native-*.png
+          retention-days: 7
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Verify wrapper
+        run: echo '7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+      - name: Test and build the isolated QA app
+        working-directory: android
+        run: bash ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Verify QA package, debug signature and digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$build_tools/apksigner" verify --verbose "$apk"
+          "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/qa-metadata.txt"
+          grep -F "package: name='io.github.kingcoco999.cocodense.qa'" "$RUNNER_TEMP/qa-metadata.txt"
+          version=$(node -p 'require("./package.json").version')
+          grep -F "versionName='$version'" "$RUNNER_TEMP/qa-metadata.txt"
+          sha256sum "$apk"
+      - name: Verify desktop can read Android round trips
+        run: node android/fixtures/verify-android.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Android-QA
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+      - name: Allow the hosted runner to use KVM
+        run: |
+          test -c /dev/kvm
+          if ! test -w /dev/kvm; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+      - name: Run device tests against a fresh API 35 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          disable-spellchecker: true
+          enable-hw-keyboard: true
+          emulator-boot-timeout: 400
+          working-directory: android
+          script: |
+            adb shell wm dismiss-keyguard
+            bash ./gradlew :app:connectedDebugAndroidTest --no-daemon
+      - name: Archive Android test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Android-test-reports
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/outputs/androidTest-results/
+            android/app/build/outputs/**/dense-synthetic-*.png
+          retention-days: 7
+          if-no-files-found: warn

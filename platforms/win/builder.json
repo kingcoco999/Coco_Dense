@@ -5,7 +5,7 @@
     "target": [
       "nsis"
     ],
-    "artifactName": "Coco.Dense-${version}-x64-Setup.${ext}"
+    "artifactName": "Coco_Dense-${version}-x64.${ext}"
   },
   "nsis": {
     "oneClick": false,
@@ -17,7 +17,7 @@
     "installerHeaderIcon": "assets/app-icon.ico",
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "Coco Dense",
-    "artifactName": "Coco.Dense-${version}-x64-Setup.${ext}"
+    "shortcutName": "Coco_Dense",
+    "artifactName": "Coco_Dense-${version}-x64-Setup.${ext}"
   }
 }

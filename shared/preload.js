@@ -1,25 +1,24 @@
-const { contextBridge, clipboard, ipcRenderer } = require("electron");
-const { pinyin } = require("pinyin-pro");
-
-function toPinyinInitials(text) {
-  try {
-    return pinyin(String(text ?? ""), {
-      pattern: "first",
-      toneType: "none",
-      separator: "",
-    }).toLowerCase();
-  } catch {
-    return "";
-  }
-}
+const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("vault", {
   platform: process.platform,
-  toPinyinInitials,
-  copyText: (text) => clipboard.writeText(String(text ?? "")),
+  copyText: (text, id) => ipcRenderer.invoke("clipboard:copy", String(text ?? ""), id),
+  clearCopiedText: id => ipcRenderer.invoke("clipboard:clear", id),
+  onClipboardStatus: (callback) => {
+    const handler = (_event, status) => callback(status);
+    ipcRenderer.on("clipboard:status", handler);
+    return () => ipcRenderer.removeListener("clipboard:status", handler);
+  },
   minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
   toggleMaximizeWindow: () => ipcRenderer.invoke("window:toggleMaximize"),
   closeWindow: () => ipcRenderer.invoke("window:close"),
+  setEditorOpen: open => ipcRenderer.invoke("window:setEditorOpen", open),
+  confirmExit: id => ipcRenderer.invoke("window:confirmExit", id),
+  onRequestClose: callback => {
+    const handler = (_event, id) => callback(id);
+    ipcRenderer.on("app:requestClose", handler);
+    return () => ipcRenderer.removeListener("app:requestClose", handler);
+  },
   openExternal: (targetUrl) => ipcRenderer.invoke("shell:openExternal", targetUrl),
   showVault: () => ipcRenderer.invoke("window:showVault"),
   lockVault: (options) => ipcRenderer.invoke("window:lockVault", options),
@@ -43,11 +42,12 @@ contextBridge.exposeInMainWorld("vault", {
   peekSync: (config) => ipcRenderer.invoke("sync:peek", "", config),
   uploadSync: (payload, config, options) =>
     ipcRenderer.invoke("sync:upload", "", payload, config, options),
-  downloadSync: (config) => ipcRenderer.invoke("sync:download", "", config),
-  syncNow: (payload, config) => ipcRenderer.invoke("sync:syncNow", "", payload, config),
+  downloadSync: (config, resolution) => ipcRenderer.invoke("sync:download", "", config, resolution),
+  syncNow: (payload, config, resolution) => ipcRenderer.invoke("sync:syncNow", "", payload, config, resolution),
+  cancelSyncChoice: (conflictToken) => ipcRenderer.invoke("sync:cancelChoice", conflictToken),
   unlock: (masterPassword, dataKey) => ipcRenderer.invoke("vault:unlock", masterPassword, dataKey),
   unlockWithBiometric: () => ipcRenderer.invoke("vault:unlockWithBiometric"),
-  saveVault: (payload) => ipcRenderer.invoke("vault:save", "", payload),
+  saveVault: (payload, expectedRevision) => ipcRenderer.invoke("vault:save", "", payload, expectedRevision),
   createBackup: (reason) => ipcRenderer.invoke("vault:createBackup", reason),
   changePassword: (currentPassword, nextPassword) =>
     ipcRenderer.invoke("vault:changePassword", currentPassword, nextPassword),
@@ -57,7 +57,10 @@ contextBridge.exposeInMainWorld("vault", {
     ipcRenderer.invoke("vault:setupRecovery", "", questions, answers),
   recoverWithAnswers: (answers, dataKey) => ipcRenderer.invoke("vault:recoverWithAnswers", answers, dataKey),
   exportVaultFile: (payload) => ipcRenderer.invoke("vault:exportFile", "", payload),
-  importVaultFile: (masterPassword, dataKey) => ipcRenderer.invoke("vault:importFile", masterPassword, dataKey),
+  chooseImport: () => ipcRenderer.invoke("vault:chooseImport"),
+  previewImport: (id, password, key) => ipcRenderer.invoke("vault:previewImport", id, password, key),
+  commitImport: (id, password, key) => ipcRenderer.invoke("vault:commitImport", id, password, key),
+  cancelImport: id => ipcRenderer.invoke("vault:cancelImport", id),
   getAvatar: () => ipcRenderer.invoke("avatar:get"),
   saveAvatar: (base64Data) => ipcRenderer.invoke("avatar:save", base64Data),
   deleteAvatar: () => ipcRenderer.invoke("avatar:delete"),

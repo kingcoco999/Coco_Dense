@@ -3,20 +3,46 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Coco Dense</title>
+    <title>Coco_Dense</title>
     <meta
       name="description"
-      content="Coco Dense 是一个本地加密密码保险箱，支持记录、编辑、搜索以及加密文件导入导出。"
+      content="Coco_Dense 是一个本地加密密码保险箱，支持记录、编辑、搜索以及加密文件导入导出。"
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'" />
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./panels.css" />
+    <link rel="stylesheet" href="./workspace.css" />
   </head>
   <body class="auth-mode">
+    <svg class="icon-library" width="0" height="0" aria-hidden="true" focusable="false">
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0Zm-2.34 5.66L21.5 21.5"/></symbol>
+      <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16M7 12h10M10 19h4"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></symbol>
+      <symbol id="i-folderPlus" viewBox="0 0 24 24"><path d="M21 12V9a2 2 0 0 0-2-2h-7l-2-3H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7m6-6v8m-4-4h8"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.1 6.5 7.1 1-5.1 5 1.2 7L12 18l-6.3 3.5 1.2-7-5.1-5 7.1-1Z"/></symbol>
+      <symbol id="i-account" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M4.5 20a7.5 6 0 0 1 15 0"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
+      <symbol id="i-locate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM12 2v4m0 12v4M2 12h4m12 0h4M12 12h.1"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="m8 4 12 12m-10-10 8-4 4 4-4 8m-3-3-5 5m-8 6 7-7m-4-3 7 7"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18m-12 0V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 11a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2ZM5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"/></symbol>
+      <symbol id="i-eyeOff" viewBox="0 0 24 24"><path d="M3 3l18 18M9 5.4A10 10 0 0 1 12 5c6.5 0 10 7 10 7s-.8 1.7-2.6 3.5M6 7C3.4 9 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5-1.3M10 10a3 3 0 0 0 4 4"/></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L10 14M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></symbol>
+      <symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20l12-12 2 2L6 22zM5 3v6M2 6h6M18 2v3m-1.5-1.5h3M18 15v6m-3-3h6"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+      <symbol id="i-preferences" viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h8m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="14" cy="17" r="2.5"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+      <symbol id="i-key" viewBox="0 0 24 24"><path d="M10 10a6 6 0 1 1 4 4l-3 3H8v3H4v-4l6-6Z"/><path d="M16 8h.01" stroke-width="3"/></symbol>
+      <symbol id="i-backup" viewBox="0 0 24 24"><path d="M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9M3 4h18v5H3ZM9 13h6"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18H6a4 4 0 0 1-.9-7.9 7 7 0 0 1 13.5-.7A4.5 4.5 0 0 1 18 18h-1m-5 3V11m-4 4 4-4 4 4"/></symbol>
+      <symbol id="i-update" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 13-5l3 3m0-5v5h-5M20 13a8 8 0 0 1-13 5l-3-3m0 5v-5h5"/></symbol>
+    </svg>
     <main class="app-shell">
       <section class="auth-screen card" id="authScreen" aria-label="解锁界面">
         <div class="auth-panel">
@@ -28,7 +54,7 @@
 
           <div class="auth-top">
             <div>
-              <p class="eyebrow">Coco Dense</p>
+              <p class="eyebrow">Coco_Dense</p>
               <h1>密码保险箱</h1>
             </div>
             <div class="auth-mark" aria-label="锁定状态">
@@ -57,7 +83,10 @@
           </div>
 
           <form class="auth-form" id="unlockForm">
-            <label for="masterPassword">主密码</label>
+            <div class="auth-password-caption">
+              <label for="masterPassword">主密码</label>
+              <button type="button" class="text-btn hidden" id="manualAuthKey" aria-controls="authDataKeyField" aria-expanded="false">手动输入数据钥匙</button>
+            </div>
             <div class="input-row">
               <input
                 id="masterPassword"
@@ -166,7 +195,7 @@
               <button class="secondary-btn hidden" type="button" id="biometricUnlockBtn">Touch ID识别</button>
               <button class="secondary-btn" type="button" id="bioBtn">忘记密码</button>
             </div>
-            <p class="helper">
+            <p class="helper" role="status">
               密码只保存在本地加密保险箱中。忘记主密码时，可通过已设置的安全问题尝试恢复。
             </p>
           </form>
@@ -202,186 +231,263 @@
             <div class="window-drag"></div>
             <div class="brand-compact">
               <div>
-                <p class="eyebrow">Coco Dense</p>
+                <p class="eyebrow">Coco_Dense</p>
                 <h2>我的密码</h2>
               </div>
             </div>
             <div class="topbar-actions">
-              <button class="sync-pill sync-pill-warn" id="topSyncStatus" data-sync-state="warn" type="button" title="点击双向合并同步数据">
-                <span class="sync-pill-main">
-                  <span class="sync-pill-dot"></span>
-                  <span id="topSyncText">未解锁</span>
-                </span>
-                <span class="sync-pill-times">
-                  <span class="sync-pill-time" id="lastSyncTimeText">上次同步：--</span>
-                  <span class="sync-pill-time" id="lastCheckTimeText">上次检查：--</span>
+              <button class="toolbar-tool hidden" id="clearClipboardNow" type="button" title="清除上次复制的内容" aria-label="清除剪贴板中上次复制的内容">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 11l6 6m0-6-6 6"/><rect x="8" y="3" width="8" height="4" rx="1.5"/></svg>
+                <span>清除<span>剪贴板</span></span>
+              </button>
+              <button class="toolbar-tool sync-control" id="topSyncStatus" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="syncPanel" title="查看同步状态">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="topSyncText" role="status">未解锁</span>
+                <span class="sync-preview" aria-hidden="true">
+                  <span id="syncPreviewTime"></span>
+                  <span id="checkPreviewTime"></span>
                 </span>
               </button>
-              <button class="secondary-btn" type="button" id="lockBtn">锁定</button>
-              <button class="secondary-btn" type="button" id="settingsBtn">设置</button>
-              <button class="primary-btn" type="button" id="newEntryBtn">新增</button>
+              <section id="syncPanel" class="hidden" aria-label="同步状态">
+                <div class="review-head"><h2>同步状态</h2><button id="syncClose" class="close-tool" type="button" aria-label="关闭同步状态">×</button></div>
+                <p id="syncDetail"></p>
+                <div class="sync-dates">
+                  <span id="lastSyncTimeText"></span>
+                  <span id="lastCheckTimeText"></span>
+                </div>
+                <div class="review-actions">
+                  <button class="secondary-btn" type="button" id="syncSettings">同步设置</button>
+                  <button class="primary-btn" type="button" id="syncAction">立即同步</button>
+                </div>
+              </section>
+              <button class="toolbar-tool" type="button" id="healthBtn" title="密码健康" aria-label="密码健康" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c3.6 2.3 6.6 3 8 3v6.3c0 5.2-5.6 8.6-8 9.7-2.4-1.1-8-4.5-8-9.7V5.5c1.4 0 4.4-.7 8-3Z"/><path d="m8.6 11.8 2.3 2.4 4.6-5"/></svg>
+                <span>密码健康</span>
+              </button>
+              <button class="toolbar-tool" type="button" id="lockBtn" title="锁定" aria-label="锁定" aria-keyshortcuts="Control+L Meta+L">
+                <span>锁定</span>
+              </button>
+              <button class="toolbar-tool" type="button" id="settingsBtn" title="设置" aria-label="设置">
+                <span>设置</span>
+              </button>
+            </div>
+            <div id="newSlot">
+              <button class="primary-btn" type="button" id="newEntryBtn" aria-label="新增记录" title="新增记录">新增</button>
             </div>
           </header>
 
           <div class="app-body">
             <aside class="sidebar">
               <div class="sidebar-tools">
-                <div class="search-row">
-                  <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="11" cy="11" r="6.5"></circle>
-                    <path d="M16.2 16.2 21 21"></path>
-                  </svg>
-                  <input
-                    id="searchInput"
-                    type="search"
-                    placeholder="搜索名称、账号、网址"
-                    aria-label="搜索密码记录"
-                  />
-                </div>
-                <div class="sidebar-filter-row legacy-filter-row">
-                  <select id="tagFilterSelect" aria-label="按标签筛选">
-                    <option value="">全部标签</option>
-                  </select>
-                  <select id="priorityFilterSelect" aria-label="按优先级筛选">
-                    <option value="">全部优先级</option>
-                    <option value="red">红色</option>
-                    <option value="yellow">黄色</option>
-                    <option value="blue">蓝色</option>
-                    <option value="green">绿色</option>
-                  </select>
-                </div>
-
-                <div class="sidebar-filter-row custom-filter-row">
-                  <div class="filter-select" data-filter-select="tag">
-                    <button
-                      class="filter-trigger"
-                      id="tagFilterButton"
-                      type="button"
-                      aria-haspopup="listbox"
-                      aria-expanded="false"
-                      aria-controls="tagFilterMenu"
-                    >
-                      <span id="tagFilterLabel">全部标签</span>
-                      <svg class="filter-chevron" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M4 6.25 8 10l4-3.75" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-                      </svg>
+                <div class="search-tools">
+                  <div class="search-row">
+                    <svg class="icon " aria-hidden="true"><use href="#i-search"/></svg>
+                    <input id="searchInput" type="search" placeholder="搜索名称、账号、网址" title="搜索名称、用途、账号、网址、标签或备注"
+                      autocomplete="off" spellcheck="false" aria-controls="vaultList" aria-keyshortcuts="Control+F Meta+F"
+                      aria-label="搜索密码记录" />
+                    <button type="button" id="clearQuery" class="icon-btn hidden" aria-label="清除关键词" title="清除关键词"><svg class="icon " aria-hidden="true"><use href="#i-close"/></svg></button>
+                    <button type="button" id="filterButton" class="icon-btn" aria-label="筛选记录" title="筛选记录" aria-expanded="false" aria-controls="filterPanel">
+                      <svg class="icon " aria-hidden="true"><use href="#i-filter"/></svg><span id="filterCount" class="hidden"></span>
                     </button>
-                    <div class="filter-menu hidden" id="tagFilterMenu" role="listbox" aria-label="按标签筛选"></div>
-                  </div>
-                  <div class="filter-select" data-filter-select="priority">
-                    <button
-                      class="filter-trigger"
-                      id="priorityFilterButton"
-                      type="button"
-                      aria-haspopup="listbox"
-                      aria-expanded="false"
-                      aria-controls="priorityFilterMenu"
-                    >
-                      <span id="priorityFilterLabel">全部优先级</span>
-                      <svg class="filter-chevron" viewBox="0 0 16 16" aria-hidden="true">
-                        <path d="M4 6.25 8 10l4-3.75" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-                      </svg>
-                    </button>
-                    <div class="filter-menu hidden" id="priorityFilterMenu" role="listbox" aria-label="按优先级筛选"></div>
                   </div>
                 </div>
-
-                <div class="chip-row hidden" aria-hidden="true">
-                  <button class="chip chip-active" type="button">全部</button>
-                  <button class="chip" type="button">收藏</button>
-                  <button class="chip" type="button">最近</button>
+                <div class="sidebar-filters">
+                  <div class="filter-cell">
+                    <select id="tagFilterSelect" aria-label="按标签筛选"><option value="">全部标签</option></select>
+                    <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+                    <button type="button" class="clear-filter hidden" data-clear-filter="tagFilterSelect">×</button>
+                  </div>
+                  <div class="filter-cell">
+                    <select id="priorityFilterSelect" aria-label="按优先级筛选">
+                      <option value="">全部优先级</option>
+                      <option value="red">红色</option>
+                      <option value="yellow">黄色</option>
+                      <option value="blue">蓝色</option>
+                      <option value="green">绿色</option>
+                    </select>
+                    <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+                    <button type="button" class="clear-filter hidden" data-clear-filter="priorityFilterSelect">×</button>
+                  </div>
+                </div>
+                <button type="button" id="folderFilterChip" class="hidden" data-clear-filter="folderScope">
+                  <span></span>×
+                </button>
+                <div id="filterPanel" class="floating-panel hidden" role="group" aria-label="筛选记录">
+                  <div class="flyout-title">筛选记录<button type="button" id="resetFiltersBtn" class="text-btn">重置筛选</button></div>
+                  <label>所属分组<select id="folderScope"></select></label>
+                  <div class="flyout-end">
+                    <button type="button" id="newFolderBtn" class="text-btn"><svg class="icon " aria-hidden="true"><use href="#i-folderPlus"/></svg> 新建分组</button>
+                    <button type="button" id="doneFilters" class="primary-btn">完成</button>
+                  </div>
+                </div>
+              </div>
+              <div class="vault-list" id="vaultList" role="list" aria-label="保险箱记录">
+                <div class="empty-state hidden" id="emptyState">
+                  <p id="emptyResults">暂无记录</p>
+                  <button type="button" class="text-btn hidden" id="broadenSearch" title="只清除筛选条件，保留当前关键词">在全部记录中搜索</button>
                 </div>
               </div>
 
-              <div class="vault-list" id="vaultList" role="list">
-                <p class="empty-state hidden" id="emptyState">暂无记录</p>
+              <div class="list-foot">
+                <button type="button" id="viewButton" aria-expanded="false" aria-controls="viewOptions" title="查看全部、收藏、最近、同站或待补用途">
+                  <span id="activeView">全部</span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+                </button>
+                <div class="view-switch floating-panel hidden" id="viewOptions" role="group" aria-label="快速筛选">
+                  <button type="button" data-view="全部" aria-pressed="true">全部</button>
+                  <button type="button" data-view="收藏" aria-pressed="false">收藏</button>
+                  <button type="button" data-view="最近" aria-pressed="false">最近</button>
+                  <button type="button" data-view="同站" aria-pressed="false" title="同一网站有多个账号">同站</button>
+                  <button type="button" data-view="待补用途" aria-pressed="false" title="连续整理缺少用途的记录">待补用途</button>
+                </div>
+                <span id="matchCount" role="status" aria-live="polite" aria-atomic="true"></span>
+                <button type="button" id="clearSearch" class="text-btn hidden" title="清除搜索和筛选">全部清除</button>
+                <button type="button" id="quickFolder" class="icon-btn" aria-label="新建分组" title="新建分组"><svg class="icon" aria-hidden="true"><use href="#i-folderPlus"/></svg></button>
+                <button type="button" id="listOptionsBtn" class="icon-btn" aria-label="列表显示方式" title="列表显示方式" aria-expanded="false" aria-controls="listOptions"><svg class="icon " aria-hidden="true"><use href="#i-list"/></svg></button>
+                <div id="moveNotice" class="hidden">
+                  <span id="moveStatus" role="status" aria-live="polite"></span>
+                  <button id="undoMove" type="button" class="text-btn">撤销</button>
+                </div>
+                <div id="dropOutside" class="hidden">拖到这里移出分组</div>
+                <span id="quickCopyInfo" class="hidden" role="status"></span>
+                <div id="listOptions" class="floating-panel hidden" role="group" aria-label="列表显示方式">
+                  <div class="flyout-title">列表显示</div>
+                  <label>分组方式<select id="listGrouping">
+                    <option value="folders">按分组和站点</option>
+                    <option value="sites">按站点</option>
+                    <option value="flat">平铺</option>
+                  </select></label>
+                  <label>行高<select id="listDensity">
+                    <option value="auto">自适应</option>
+                    <option value="compact">紧凑</option>
+                    <option value="comfortable">宽松</option>
+                  </select></label>
+                </div>
               </div>
-
               <nav class="settings-nav hidden" id="settingsNav" aria-label="设置分类">
-                <button class="settings-nav-item active" type="button" data-settings-section="security">
-                  <span>安全</span>
-                  <small>主密码、解锁、恢复</small>
+                <select id="compactSection" aria-label="选择设置分类"></select>
+                <button class="settings-nav-item" type="button" data-settings-section="general">
+                  <span>通用</span>
+                  <small>编辑和显示习惯</small>
                 </button>
                 <button class="settings-nav-item" type="button" data-settings-section="data-key">
                   <span>数据钥匙</span>
                   <small>独立加密钥匙</small>
                 </button>
+                <button class="settings-nav-item active" type="button" data-settings-section="security">
+                  <span>安全</span>
+                  <small>主密码、解锁、恢复</small>
+                </button>
+                <button class="settings-nav-item" type="button" data-settings-section="backup">
+                  <span>备份与迁移</span>
+                  <small>导入、导出、回收站</small>
+                </button>
                 <button class="settings-nav-item" type="button" data-settings-section="sync">
                   <span>云同步</span>
-                  <small>WebDAV、上传下载</small>
-                </button>
-                <button class="settings-nav-item" type="button" data-settings-section="general">
-                  <span>通用</span>
-                  <small>编辑和显示习惯</small>
+                  <small>WebDAV、同步状态</small>
                 </button>
                 <button class="settings-nav-item" type="button" data-settings-section="update">
                   <span>更新</span>
                   <small>检查新版本</small>
                 </button>
-                <button class="settings-nav-item" type="button" data-settings-section="backup">
-                  <span>备份</span>
-                  <small>导出、清理</small>
-                </button>
               </nav>
+              <div class="sidebar-divider" id="sidebarDivider" role="separator" tabindex="0"
+                   aria-orientation="vertical" aria-label="调整侧栏宽度" aria-controls="vaultList"
+                   title="拖动或按左右方向键调整宽度，双击还原"></div>
             </aside>
 
             <section class="content">
               <div class="content-head">
-                <div>
-                  <p class="eyebrow" id="detailModeLabel">查看详情</p>
-                  <h2>账号详情</h2>
+                <div class="detail-position">
+                  <button type="button" class="text-btn" id="returnToList"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>列表</button>
+                  <div class="detail-heading">
+                    <p class="eyebrow"><span id="readTitle">查看详情</span><span id="editTitle" class="hidden"></span></p>
+                    <h2 id="detailTitle">账号详情</h2>
+                  </div>
+                  <button type="button" id="locateActive" class="text-btn hidden" title="清除筛选并定位到当前记录"><svg class="icon" aria-hidden="true"><use href="#i-locate"/></svg>定位到列表</button>
+                  <span id="queueCount" class="hidden" role="status"></span>
                 </div>
                 <div class="content-actions">
-                  <button class="secondary-btn" type="button" id="openUrlBtn">打开网址</button>
-                  <button class="secondary-btn" type="button" id="editEntryBtn">编辑</button>
-                  <button class="secondary-btn" type="button" id="favoriteEntryBtn">收藏</button>
-                  <button class="secondary-btn hidden" type="button" id="generatePasswordBtn">生成密码</button>
-                  <button class="text-btn danger-btn" type="button" id="deleteEntryBtn">删除</button>
+                  <div id="readActions">
+                    <button class="icon-btn" type="button" id="favoriteEntryBtn" aria-label="收藏" title="收藏" aria-pressed="false"><svg class="icon " aria-hidden="true"><use href="#i-star"/></svg></button>
+                    <button class="icon-btn" type="button" id="moreEntryBtn" aria-label="更多操作" title="更多操作" aria-expanded="false" aria-controls="entryActions"><svg class="icon " aria-hidden="true"><use href="#i-more"/></svg></button>
+                    <div id="entryActions" role="group" aria-label="更多操作" class="floating-panel hidden">
+                      <div class="folder-crumb"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span id="detailModeLabel"></span></div>
+                      <button type="button" id="addSiteAccount" title="沿用名称、网址和分组，留空账号和密码"><svg class="icon" aria-hidden="true"><use href="#i-account"/></svg>新增同站账号</button>
+                      <button type="button" id="moveEntryBtn"><svg class="icon " aria-hidden="true"><use href="#i-folder"/></svg>移动到分组</button>
+                      <div id="moveOptions" class="hidden"></div>
+                      <button type="button" id="pinEntryBtn" title="将记录排在分组前面，收藏可在左侧单独筛选"><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span>置顶记录</span></button>
+                    </div>
+                    <button class="secondary-btn" type="button" id="openUrlBtn" title="在浏览器中打开">打开网址</button>
+                    <button class="secondary-btn" type="button" id="editEntryBtn">编辑</button>
+                    <button class="danger-btn" type="button" id="deleteEntryBtn" title="移至回收站"><span>删除</span></button>
+                  </div>
+                  <div id="editActions" class="hidden">
+                    <button class="secondary-btn" type="button" id="viewEntryBtn" title="退出编辑并返回查看">查看</button>
+                    <button class="secondary-btn" type="button" id="generatePasswordBtn">生成密码</button>
+                    <button class="secondary-btn hidden" type="button" id="saveContinueBtn">保存并继续</button>
+                  </div>
                 </div>
               </div>
-
               <div class="detail-panel">
+                <span id="copyAnnouncement" class="visually-hidden" role="status"></span>
                 <div class="empty-detail hidden" id="emptyDetailState">
                   <div class="empty-detail-mark">
-                    <img src="../../assets/app-icon.png" alt="Coco Dense" id="welcomeAppIcon" />
+                    <img src="../../assets/app-icon.png" alt="Coco_Dense" id="welcomeAppIcon" />
                   </div>
-                  <p class="empty-detail-title">Coco Dense</p>
+                  <p class="empty-detail-title" id="emptyTitle">Coco_Dense</p>
+                  <p class="empty-detail-hint" id="emptyHint"></p>
+                  <section id="searchPreview" class="hidden" aria-label="搜索结果预览"></section>
+                  <div class="quick-actions">
+                    <button type="button" id="startAliases" class="hidden">开始整理</button>
+                    <button type="button" id="returnToEntry" class="hidden">返回原记录</button>
+                    <button type="button" id="openMatch" class="hidden">打开详情 <kbd>Enter</kbd></button>
+                    <button type="button" id="quickFind">搜索记录 <kbd>Ctrl F</kbd></button>
+                    <button type="button" id="quickAdd">新增记录 <kbd>＋</kbd></button>
+                    <button type="button" id="quickImport">从加密备份恢复</button>
+                  </div>
                 </div>
 
                 <div class="read-view" id="readView">
                   <div class="detail-grid">
-                    <button class="detail-tile" type="button" data-copy-field="site">
-                      <span>名称</span>
-                      <strong id="siteValue">-</strong>
-                    </button>
-                    <button class="detail-tile" type="button" data-copy-field="url">
-                      <span>网址</span>
-                      <strong id="urlValue">-</strong>
-                    </button>
-                    <button class="detail-tile" type="button" data-copy-field="account">
-                      <span>账号</span>
-                      <strong id="accountValue">-</strong>
-                    </button>
-                    <div class="detail-tile password-tile" data-copy-field="password">
-                      <div class="tile-head">
-                        <span>密码</span>
-                        <button class="eye-btn" type="button" id="toggleReadPassword" aria-label="显示密码" aria-pressed="false">
-                          <svg class="eye-icon eye-open" viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
-                            <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7" />
-                          </svg>
-                          <svg class="eye-icon eye-close hidden" viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                            <path d="M10.5 10.5A3.4 3.4 0 0 0 9.5 12a2.5 2.5 0 1 0 4 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                            <path d="M2.5 12s3.4-6.5 9.5-6.5c1.3 0 2.5.2 3.6.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                            <path d="M21.5 12s-2 3.7-5.6 5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                          </svg>
-                        </button>
+                    <div class="credential-row identity">
+                      <div class="credential-text">
+                        <span>名称<button type="button" class="text-btn expand-field hidden" aria-expanded="false" aria-controls="siteValue" aria-label="展开完整名称">展开</button></span>
+                        <strong id="siteValue" dir="auto"></strong>
                       </div>
-                      <strong id="passwordValue">••••••••</strong>
+                      <button type="button" data-copy-field="site" id="copySite" title="点击复制名称"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>复制名称</span></button>
+                        <button type="button" id="switchAccountBtn" class="hidden" aria-haspopup="dialog" aria-controls="accountDialog" title="切换同站账号">
+                          同站 <span id="siblingCount"></span><span class="sibling-unit">个账号</span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+                        </button>
+                    </div>
+                    <div class="credential-row">
+                      <div class="credential-text">
+                        <span>网址<button type="button" class="text-btn expand-field hidden" aria-expanded="false" aria-controls="urlValue" aria-label="展开完整网址">展开</button></span>
+                        <strong id="urlValue" dir="ltr"></strong>
+                      </div>
+                      <button type="button" data-copy-field="url" title="点击复制网址"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>复制网址</span></button>
+                      <button type="button" data-fill="url" class="text-btn hidden">填写网址</button>
+                    </div>
+                    <div class="credential-row">
+                      <div class="credential-text">
+                        <span>账号<button type="button" class="text-btn expand-field hidden" aria-expanded="false" aria-controls="accountValue" aria-label="展开完整账号">展开</button></span>
+                        <strong id="accountValue" dir="auto"></strong>
+                      </div>
+                      <button type="button" data-copy-field="account" title="点击复制账号"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>复制账号</span></button>
+                      <button type="button" data-fill="account" class="text-btn hidden">填写账号</button>
+                    </div>
+                    <div class="credential-row">
+                      <div class="credential-text">
+                        <span>密码</span>
+                        <strong id="passwordValue" aria-hidden="true"></strong>
+                      </div>
+                      <button type="button" data-copy-field="password" id="copyPassword" title="点击复制密码"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>复制密码</span></button>
+                      <button type="button" data-fill="password" class="text-btn hidden">填写密码</button>
+                        <button id="largePassword" type="button" class="text-btn hidden" title="放大显示密码，离开窗口时隐藏" aria-label="大字查看密码" aria-haspopup="dialog">大字查看</button>
+                        <button class="icon-btn" type="button" id="toggleReadPassword" aria-label="显示密码" aria-pressed="false" title="显示密码">
+                          <svg class="icon eye-open" aria-hidden="true"><use href="#i-eye"/></svg><svg class="icon eye-close hidden" aria-hidden="true"><use href="#i-eyeOff"/></svg>
+                        </button>
                     </div>
                   </div>
-
                   <div class="read-section">
                     <div class="read-section-title">标签</div>
                     <div class="read-tags" id="readTags"></div>
@@ -394,21 +500,27 @@
                 </div>
 
                 <div class="edit-view hidden" id="editView">
+                  <p id="saveError" class="hidden" role="alert"></p>
+                  <p id="draftWarning" class="hidden" role="alert">原记录已在其他地方更改。草稿只能另存为新记录。取消编辑可查看最新版本。</p>
                   <div class="form-grid">
                     <label>
                       名称
                       <input id="siteInput" type="text" placeholder="例如 GitHub" />
                     </label>
-                    <label>
+                    <label class="wide-field">
                       网址
                       <input id="urlInput" type="url" placeholder="https://example.com" />
                     </label>
-                    <label>
-                      账号
-                      <input id="accountInput" type="text" placeholder="邮箱、用户名或手机号" />
-                    </label>
-                    <label>
-                      密码
+                    <div class="account-field">
+                      <label for="accountInput">账号</label>
+                      <div class="input-row">
+                        <input id="accountInput" type="text" placeholder="邮箱、用户名或手机号" />
+                        <button type="button" class="text-btn" data-draft-copy="account" aria-label="复制草稿账号" title="复制草稿账号" disabled><span>复制</span></button>
+                      </div>
+                    </div>
+                    <div class="password-field">
+                      <span class="password-caption"><label for="entryPasswordInput">密码</label>
+                      </span>
                       <div class="input-row">
                         <input id="entryPasswordInput" type="password" placeholder="输入或粘贴密码" />
                         <button class="password-toggle" type="button" id="toggleEntryPassword" aria-label="显示密码" aria-pressed="false">
@@ -423,11 +535,24 @@
                             <path d="M21.5 12s-2 3.7-5.6 5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
                           </svg>
                         </button>
+                        <button type="button" class="text-btn" data-draft-copy="password" aria-label="复制草稿密码" title="复制草稿密码" disabled><span>复制</span></button>
                       </div>
                       <div class="strength-meter" id="entryPasswordStrength" aria-live="polite">
                         <span class="strength-bar"></span>
                         <span class="strength-text">密码强度：未填写</span>
                       </div>
+                    </div>
+                    <div class="alias-field">
+                      <div class="password-caption">
+                        <label for="aliasInput">用途别名（可选）</label>
+                        <button id="skipAlias" class="text-btn hidden" type="button" title="保留在待补列表中，先整理下一条">先跳过</button>
+                      </div>
+                      <input id="aliasInput" type="text" placeholder="如日常登录、项目部署" maxlength="40" autocomplete="off" />
+                    </div>
+                    <label class="wide-field">
+                      所属分组
+                      <select id="entryFolder" aria-describedby="folderWarning"></select>
+                      <span id="folderWarning" class="hidden" role="alert">原分组已不存在，请重新选择分组或选用未分组。</span>
                     </label>
 
                     <div class="priority-field priority-field-modern">
@@ -528,9 +653,17 @@
                           </label>
 
                           <label class="setting-card password-length-card">
-                            <span>生成密码长度</span>
-                            <input id="passwordLengthSetting" type="number" min="8" max="40" step="1" />
+                            <span>默认密码长度</span>
+                            <input id="passwordLengthSetting" type="number" min="8" max="64" step="1" title="8 至 64 位" />
                           </label>
+
+                          <div class="setting-card action-setting">
+                            <div>
+                              <span>修改主密码</span>
+                              <p>修改后，下一次解锁请使用新的主密码。</p>
+                            </div>
+                            <button class="secondary-btn" type="button" id="changePasswordBtn">改密码</button>
+                          </div>
 
                           <div class="setting-card recovery-setting">
                             <div class="recovery-setting-head">
@@ -557,14 +690,6 @@
                               <button class="secondary-btn" type="button" id="biometricToggleBtn">启用 Touch ID识别</button>
                             </div>
                           </div>
-
-                          <div class="setting-card action-setting">
-                            <div>
-                              <span>修改主密码</span>
-                              <p>修改后，下一次解锁请使用新的主密码。</p>
-                            </div>
-                            <button class="secondary-btn" type="button" id="changePasswordBtn">改密码</button>
-                          </div>
                         </div>
                       </section>
 
@@ -578,13 +703,18 @@
                               </div>
                               <span class="recovery-pill" id="dataKeyStatusPill">未设置</span>
                             </div>
-                            <label class="field compact-field">
-                              <span>输入或生成数据钥匙</span>
-                              <input id="dataKeyInput" type="text" autocomplete="off" placeholder="输入新的数据钥匙可修改" />
-                            </label>
+                            <div class="key-draft">
+                              <label for="dataKeyInput">输入或生成新的数据钥匙</label>
+                              <div class="input-row">
+                                <input id="dataKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="输入数据钥匙" aria-describedby="dataKeyHint" />
+                                <button class="text-btn" type="button" id="showDraftKey" aria-pressed="false" disabled>显示</button>
+                                <button class="text-btn" type="button" id="copyDraftKey" disabled>复制</button>
+                              </div>
+                              <p id="dataKeyHint">请在保险箱以外妥善保管一份副本。保存后，其他设备也需要这把钥匙。</p>
+                            </div>
                             <label class="setting-toggle-row">
-                              <input id="rememberDataKeySetting" type="checkbox" checked />
                               <span>本机记住数据钥匙</span>
+                              <input id="rememberDataKeySetting" type="checkbox" role="switch" checked />
                             </label>
                             <div class="data-key-actions">
                               <button class="secondary-btn" type="button" id="generateDataKeyBtn">生成</button>
@@ -597,20 +727,16 @@
 
                       <section class="settings-page hidden" data-settings-page="sync">
                         <div class="settings-grid">
-                          <label class="setting-card sync-check-setting">
-                            <span>自动检查云端更新</span>
-                            <input id="cloudCheckMinutes" type="number" min="1" max="240" step="1" />
-                            <p>每隔多少分钟检查一次坚果云上的最新保险箱。默认 5 分钟。</p>
-                          </label>
-
-                          <div class="setting-card webdav-setting">
-                            <div class="recovery-setting-head">
-                              <div>
-                                <span>WebDAV 同步</span>
-                                <p id="webdavStatusText">未配置。坚果云只保存加密后的保险箱文件。</p>
-                              </div>
-                              <span class="recovery-pill" id="webdavStatusPill">未配置</span>
+                          <section class="sync-overview" aria-label="当前同步状态">
+                            <div class="sync-overview-head">
+                              <span class="recovery-pill" id="webdavStatusPill">仅本机</span>
+                              <button class="primary-btn" type="button" id="mergeWebdavBtn">立即同步</button>
                             </div>
+                            <p id="webdavStatusText" role="status"></p>
+                            <p id="syncUpdated"></p>
+                          </section>
+                          <details class="preference-section" id="syncConnection">
+                            <summary>WebDAV 连接 <span id="configuredHost"></span></summary>
                             <div class="webdav-form">
                               <label>
                                 地址
@@ -629,17 +755,30 @@
                                 <input id="webdavRemotePath" type="text" placeholder="/CocoDense/vault.json" />
                               </label>
                             </div>
+                            <p id="connectionNotice" role="status" class="hidden"></p>
                             <div class="webdav-actions">
-                              <button class="secondary-btn" type="button" id="saveWebdavBtn">保存配置</button>
+                              <button class="text-btn hidden" type="button" id="discardSyncDraft">还原</button>
                               <button class="secondary-btn" type="button" id="testWebdavBtn">测试连接</button>
-                              <button class="primary-btn" type="button" id="uploadWebdavBtn">上传到坚果云</button>
-                              <button class="secondary-btn" type="button" id="downloadWebdavBtn">从坚果云下载</button>
-                              <button class="secondary-btn" type="button" id="mergeWebdavBtn">双向合并</button>
+                              <button class="secondary-btn" type="button" id="saveWebdavBtn">保存配置</button>
                             </div>
-                          </div>
+                          </details>
+                          <label class="setting-card action-setting sync-check-setting">
+                            <span>自动检查云端更新</span>
+                            <span class="time-input"><input id="cloudCheckMinutes" type="number" min="1" max="240" step="1" /> 分钟</span>
+                          </label>
+                          <details class="preference-section" id="syncAdvanced">
+                            <summary>高级操作 <span>单向合并和上传</span></summary>
+                            <div class="direction-choice">
+                              <p>合并云端内容到本机。本次不上传，之后自动同步仍可能上传。</p>
+                              <button class="secondary-btn" type="button" id="downloadWebdavBtn">仅合并到本机</button>
+                            </div>
+                            <div class="direction-choice">
+                              <p>上传本机保存的版本。云端有未合并内容时会停止上传。</p>
+                              <button class="secondary-btn" type="button" id="uploadWebdavBtn">仅上传本机</button>
+                            </div>
+                          </details>
                         </div>
                       </section>
-
                       <section class="settings-page hidden" data-settings-page="general">
                         <div class="settings-grid">
                           <div class="setting-card avatar-setting">
@@ -660,9 +799,20 @@
 
                           <label class="setting-card switch-card">
                             <span>复制前二次确认</span>
-                            <input id="copyConfirmSetting" type="checkbox" />
+                            <input id="copyConfirmSetting" type="checkbox" role="switch" />
                           </label>
-
+                          <div class="setting-card action-setting">
+                            <span>键盘快捷键</span>
+                            <button type="button" class="secondary-btn" data-shortcuts aria-haspopup="dialog">查看快捷键 <kbd data-key="/"></kbd></button>
+                          </div>
+                          <label class="setting-card action-setting appearance-setting">
+                            <span>界面主题</span>
+                            <select id="appearanceChoice">
+                              <option value="system">跟随系统</option>
+                              <option value="light">浅色</option>
+                              <option value="dark">深色</option>
+                            </select>
+                          </label>
                         </div>
                       </section>
 
@@ -716,9 +866,16 @@
 
                       <section class="settings-page hidden" data-settings-page="backup">
                         <div class="settings-grid">
+                          <div class="setting-card action-setting">
+                            <div>
+                              <span>从加密备份恢复</span>
+                              <p>恢复前会先备份本机文件。恢复将替换整个保险箱，并暂停原有云同步。</p>
+                            </div>
+                            <button class="secondary-btn" type="button" id="importVaultBtn">导入备份</button>
+                          </div>
                           <label class="setting-card switch-card">
                             <span>导出前自动备份</span>
-                            <input id="backupExportSetting" type="checkbox" />
+                            <input id="backupExportSetting" type="checkbox" role="switch" />
                           </label>
 
                           <div class="setting-card action-setting">
@@ -751,12 +908,12 @@
                             </select>
                           </label>
 
-                          <div class="setting-card danger-setting">
+                          <div class="setting-card action-setting danger-setting">
                             <div>
-                              <span>清空全部密码</span>
-                              <p>删除当前保险箱中的全部密码记录，设置项会保留。</p>
+                              <span>移除全部记录</span>
+                              <p>移入回收站，保留设置。回收站的定时删除规则仍会生效。</p>
                             </div>
-                            <button class="danger-outline-btn" type="button" id="clearAllEntriesBtn">清空</button>
+                            <button class="danger-outline-btn" type="button" id="clearAllEntriesBtn">移至回收站</button>
                           </div>
                         </div>
                       </section>
@@ -766,16 +923,30 @@
                           <div class="recycle-settings-summary">
                             <div class="recycle-settings-summary-main">
                               <strong>已删除条目</strong>
-                              <p id="recycleBinSummary">回收站为空</p>
+                              <p id="recycleBinSummary" role="status">回收站为空</p>
                             </div>
                             <div class="recycle-settings-summary-actions">
                               <button class="secondary-btn recycle-back-btn" type="button" id="closeRecycleBinBtn">返回备份</button>
+                              <button class="secondary-btn hidden" type="button" id="clearRecycleSearch">清除搜索</button>
                               <button class="danger-outline-btn" type="button" id="emptyRecycleBinBtn">清空回收站</button>
                             </div>
+                          </div>
+                          <div class="search-row">
+                            <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                              <circle cx="11" cy="11" r="6.5"></circle>
+                              <path d="M16.2 16.2 21 21"></path>
+                            </svg>
+                            <input id="recycleSearch" type="search" placeholder="搜索名称、用途、账号、原分组或标签"
+                              autocomplete="off" spellcheck="false" aria-controls="recycleBinList"
+                              aria-label="搜索回收站" aria-keyshortcuts="Control+F Meta+F" />
                           </div>
                           <div class="recycle-empty hidden" id="recycleBinEmptyState">
                             <strong>回收站是空的</strong>
                             <span>删除的条目会先暂存在这里，你可以恢复或彻底删除。</span>
+                          </div>
+                          <div class="recycle-empty hidden" id="recycleNoMatches">
+                            <strong>没有匹配的已删除记录</strong>
+                            <span>试试其他关键词，或按 Esc 清除搜索。</span>
                           </div>
                           <div class="recycle-list" id="recycleBinList"></div>
                           <div class="recycle-pagination hidden" id="recyclePagination">
@@ -792,13 +963,12 @@
 
               <div class="footer-row">
                 <div class="sync-status">
-                  <span class="status-dot"></span>
-                  <span id="syncText">等待解锁保险箱</span>
+                  <span class="status-dot"></span><span id="syncText"></span>
+                  <span id="copyFeedback" class="hidden" aria-hidden="true"></span>
                 </div>
-                <div class="footer-actions">
-                  <button class="secondary-btn hidden" type="button" id="importVaultBtn">导入</button>
-                  <button class="secondary-btn hidden" type="button" id="cancelEditBtn">取消</button>
-                </div>
+                <button type="button" id="shortcutGuide" class="text-btn" data-shortcuts aria-haspopup="dialog">快捷键 <kbd data-key="/"></kbd></button>
+                <button type="button" id="detailImport" class="secondary-btn" title="导入加密备份">导入</button>
+                <button class="secondary-btn hidden" type="button" id="cancelEditBtn">取消</button>
               </div>
             </section>
           </div>
@@ -813,10 +983,10 @@
       </section>
 
       <!-- 头像裁剪模态框 -->
-      <div class="modal-backdrop hidden" id="avatarCropModal" aria-hidden="true">
+      <dialog class="modal-backdrop hidden" id="avatarCropModal" aria-labelledby="avatarCropTitle" aria-hidden="true">
         <div class="modal-sheet avatar-crop-sheet">
           <div class="modal-head">
-            <h2>裁剪头像</h2>
+            <h2 id="avatarCropTitle">裁剪头像</h2>
             <button class="icon-btn" type="button" id="closeAvatarCropBtn" aria-label="关闭">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6Z" fill="currentColor"/></svg>
             </button>
@@ -832,12 +1002,85 @@
             <button class="primary-btn" type="button" id="confirmAvatarCropBtn">确认裁剪</button>
           </div>
         </div>
-      </div>
+      </dialog>
 
     </main>
 
-    <div class="modal-backdrop hidden" id="changePasswordModal" aria-hidden="true">
-      <section class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="changePasswordTitle">
+    <dialog class="modal-sheet import-sheet generator-sheet" id="generatorDialog" aria-labelledby="generatorTitle" aria-describedby="generatorHint">
+      <div class="modal-head">
+        <h2 id="generatorTitle">生成密码</h2>
+        <div class="generator-kind" role="group" aria-label="生成类型">
+          <button type="button" id="randomPassword" aria-pressed="true">密码</button>
+          <button type="button" id="randomPin" aria-pressed="false">数字 PIN</button>
+        </div>
+      </div>
+      <p class="modal-helper" id="generatorHint">点“采用密码”后才替换草稿。请在对应网站修改后保存记录。</p>
+      <div class="input-row">
+        <input type="password" id="passwordCandidate" readonly autocomplete="off" aria-label="候选密码" />
+        <button id="showCandidate" class="text-btn" type="button" aria-pressed="false">显示</button>
+        <button id="copyCandidate" class="text-btn" type="button" aria-label="复制候选密码">复制</button>
+      </div>
+      <div class="generator-length">
+        <label for="lengthSlider">长度</label>
+        <input type="range" id="lengthSlider" min="8" max="64" value="18" />
+        <input type="number" id="lengthNumber" aria-label="输入长度" min="8" max="64" value="18" />
+        <span>位</span>
+      </div>
+      <div id="generatorClasses">
+        <div class="character-options" role="group" aria-label="包含的字符">
+          <label><input type="checkbox" checked data-category="upper" />大写</label>
+          <label><input type="checkbox" checked data-category="lower" />小写</label>
+          <label><input type="checkbox" checked data-category="digits" />数字</label>
+          <label><input type="checkbox" checked data-category="symbols" />符号</label>
+        </div>
+        <label class="generator-avoid"><input type="checkbox" id="avoidAmbiguous" checked />排除易混字符 <code>0 O o 1 I l</code></label>
+      </div>
+      <p class="form-error hidden" role="alert" id="candidateError"></p>
+      <div class="visually-hidden" role="status" id="candidateFeedback"></div>
+      <div class="modal-actions">
+        <button id="regenerateCandidate" class="text-btn" type="button">重新生成</button>
+        <button id="cancelCandidate" class="secondary-btn" type="button">取消</button>
+        <button id="useCandidate" class="primary-btn" type="button">采用密码</button>
+      </div>
+    </dialog>
+
+    <dialog class="modal-sheet import-sheet" id="importDialog" aria-labelledby="importTitle">
+      <form class="modal-form" id="importForm" autocomplete="off">
+        <h2 id="importTitle">验证加密备份</h2>
+        <p class="backup-name" id="importFileName"></p>
+        <p id="importHint" class="modal-helper"></p>
+        <div id="importCredentials" class="modal-form">
+        <label>备份的主密码
+          <input type="password" id="importPassword" required autocomplete="off" />
+        </label>
+        <label>备份的数据钥匙（如有）
+          <input type="password" id="importKey" autocomplete="off" placeholder="旧版无数据钥匙的备份可留空" />
+        </label>
+        </div>
+        <table class="hidden" id="importComparison" aria-label="导入前核对">
+          <thead><tr><th>内容</th><th>当前本机</th><th>所选备份</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="importError" role="alert" class="form-error hidden"></p>
+        <div class="modal-actions">
+          <button type="button" id="cancelImport" class="secondary-btn">取消</button>
+          <button type="submit" id="selectImport" class="primary-btn">验证并预览</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="modal-sheet import-sheet" id="restoreReceipt" aria-labelledby="receiptTitle">
+      <h2 id="receiptTitle"></h2>
+      <p class="modal-helper" id="receiptMessage"></p>
+      <p class="backup-name" id="receiptPath"></p>
+      <div class="modal-actions">
+        <button id="closeReceipt" class="secondary-btn" type="button">完成</button>
+        <button id="setupRecovery" class="primary-btn" type="button">设置安全问题</button>
+      </div>
+    </dialog>
+
+    <dialog class="modal-backdrop hidden" id="changePasswordModal" aria-labelledby="changePasswordTitle" aria-hidden="true">
+      <section class="modal-sheet">
         <div class="modal-head">
           <div>
             <p class="eyebrow">安全</p>
@@ -861,7 +1104,7 @@
           </label>
           <div class="confirm-note">
             <span class="confirm-dot" aria-hidden="true"></span>
-            不会自动备份。点击保存后，会直接用新主密码重新加密当前保险箱。
+            会先备份当前保险箱。修改成功后，请重新设置安全问题。
           </div>
           <p class="form-error hidden" id="changePasswordError" role="alert"></p>
           <div class="modal-actions">
@@ -870,10 +1113,10 @@
           </div>
         </form>
       </section>
-    </div>
+    </dialog>
 
-    <div class="modal-backdrop hidden" id="forgotPasswordModal" aria-hidden="true">
-      <section class="modal-sheet recovery-modal-sheet" role="dialog" aria-modal="true" aria-labelledby="forgotPasswordTitle">
+    <dialog class="modal-backdrop hidden" id="forgotPasswordModal" aria-labelledby="forgotPasswordTitle" aria-hidden="true">
+      <section class="modal-sheet recovery-modal-sheet">
         <div class="modal-head">
           <div>
             <p class="eyebrow">找回</p>
@@ -886,16 +1129,16 @@
         </p>
         <div class="recovery-empty hidden" id="forgotPasswordUnavailable">
           <strong>还没有设置安全问题</strong>
-          <span>Coco Dense 不会保存可直接找回的明文主密码。请记住主密码，或在解锁后到设置里配置安全问题。</span>
+          <span>Coco_Dense 不会保存可直接找回的明文主密码。请记住主密码，或在解锁后到设置里配置安全问题。</span>
         </div>
         <form class="modal-form recovery-form" id="forgotPasswordForm">
           <label id="forgotAnswerField">
             <span id="forgotQuestion1">安全问题</span>
-            <input id="forgotAnswer1" type="text" autocomplete="off" placeholder="请输入答案" />
+            <input id="forgotAnswer1" type="password" autocomplete="off" placeholder="请输入答案" />
           </label>
           <label class="hidden" id="forgotDataKeyField">
             <span>数据钥匙</span>
-            <input id="forgotDataKeyInput" type="text" autocomplete="off" placeholder="请输入数据钥匙" />
+            <input id="forgotDataKeyInput" type="password" autocomplete="off" placeholder="请输入数据钥匙" />
           </label>
           <p class="form-error hidden" id="forgotPasswordError" role="alert"></p>
           <div class="modal-actions">
@@ -904,10 +1147,10 @@
           </div>
         </form>
       </section>
-    </div>
+    </dialog>
 
-    <div class="modal-backdrop hidden" id="recoverySettingsModal" aria-hidden="true">
-      <section class="modal-sheet recovery-modal-sheet" role="dialog" aria-modal="true" aria-labelledby="recoverySettingsTitle">
+    <dialog class="modal-backdrop hidden" id="recoverySettingsModal" aria-labelledby="recoverySettingsTitle" aria-hidden="true">
+      <section class="modal-sheet recovery-modal-sheet">
         <div class="modal-head">
           <div>
             <p class="eyebrow">找回</p>
@@ -931,7 +1174,7 @@
           </label>
           <label>
             答案
-            <input id="recoveryAnswer1" type="text" autocomplete="off" placeholder="请输入答案" />
+            <input id="recoveryAnswer1" type="password" autocomplete="off" placeholder="请输入答案" />
           </label>
           <p class="form-error hidden" id="recoverySettingsError" role="alert"></p>
           <div class="modal-actions">
@@ -941,12 +1184,12 @@
           </div>
         </form>
       </section>
-    </div>
+    </dialog>
 
     <div class="toast hidden" id="toast" role="status" aria-live="polite">已解锁保险箱</div>
 
-    <div class="modal-backdrop hidden" id="updateReminderModal" aria-hidden="true">
-      <section class="modal-sheet update-reminder-sheet" role="dialog" aria-modal="true" aria-labelledby="updateReminderTitle">
+    <dialog class="modal-backdrop hidden" id="updateReminderModal" aria-labelledby="updateReminderTitle" aria-hidden="true">
+      <section class="modal-sheet update-reminder-sheet">
         <div class="update-reminder-hero">
           <div class="update-reminder-badge">NEW</div>
           <div>
@@ -966,30 +1209,41 @@
           <button class="primary-btn" type="button" id="closeUpdateReminderBtn">我知道了</button>
         </div>
       </section>
-    </div>
+    </dialog>
 
-    <div class="modal-backdrop hidden" id="confirmModal" aria-hidden="true">
-      <section class="modal-sheet confirm-modal-sheet" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
-        <div class="modal-head">
-          <h2 id="confirmModalTitle">请确认</h2>
-        </div>
-        <p class="modal-helper" id="confirmModalMessage">--</p>
+    <dialog class="modal-sheet hidden" id="folderDialog" aria-labelledby="folderDialogTitle">
+      <form class="modal-form" id="folderForm">
+        <h2 id="folderDialogTitle">新建分组</h2>
+        <p id="folderAssignment" class="hidden"></p>
+        <label>分组名称<input id="newFolderName" type="text" autofocus autocomplete="off" aria-describedby="folderError" /></label>
+        <p id="folderError" class="form-error hidden" role="alert"></p>
         <div class="modal-actions">
-          <button class="secondary-btn" type="button" id="confirmModalCancelBtn">取消</button>
-          <button class="primary-btn" type="button" id="confirmModalConfirmBtn">确认</button>
+          <button type="button" class="secondary-btn" id="cancelNewFolder">取消</button>
+          <button type="submit" class="primary-btn" id="confirmNewFolder">创建</button>
         </div>
-      </section>
-    </div>
+      </form>
+    </dialog>
 
+    <dialog class="modal-sheet confirm-modal-sheet hidden" id="confirmModal" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalMessage">
+      <div class="modal-head"><h2 id="confirmModalTitle">请确认</h2></div>
+      <p class="modal-helper" id="confirmModalMessage"></p>
+      <div class="modal-actions">
+        <button class="secondary-btn" type="button" id="confirmModalCancelBtn" autofocus>取消</button>
+        <button class="primary-btn" type="button" id="confirmModalConfirmBtn">确认</button>
+      </div>
+    </dialog>
     <div class="entry-context-menu hidden" id="entryContextMenu" role="menu" aria-hidden="true">
       <button type="button" role="menuitem" data-menu-action="edit">
         <span class="menu-label">编辑</span>
+      </button>
+      <button type="button" role="menuitem" data-menu-action="alias">
+        <span class="menu-label">设置用途别名</span>
       </button>
       <button type="button" role="menuitem" data-menu-action="rename">
         <span class="menu-label">改名称</span>
       </button>
       <div class="menu-separator" aria-hidden="true"></div>
-      <div class="menu-title">文件夹</div>
+      <div class="menu-title">分组</div>
       <div class="menu-folder-list" id="entryFolderMoveList"></div>
       <div class="menu-separator" aria-hidden="true"></div>
       <button type="button" role="menuitem" data-menu-action="toggle-pin">
@@ -1020,10 +1274,10 @@
 
     <div class="entry-context-menu hidden" id="folderContextMenu" role="menu" aria-hidden="true">
       <button type="button" role="menuitem" data-folder-action="rename">
-        <span class="menu-label">改文件夹名</span>
+        <span class="menu-label">重命名分组</span>
       </button>
       <button type="button" role="menuitem" data-folder-action="delete">
-        <span class="menu-label">删除文件夹</span>
+        <span class="menu-label">删除分组</span>
       </button>
       <div class="menu-separator" aria-hidden="true"></div>
       <div class="menu-title">优先级</div>
@@ -1049,6 +1303,126 @@
       </button>
     </div>
 
+    <dialog id="largeTypeDialog" class="review" aria-labelledby="largeTypeTitle" aria-describedby="largeTypeHint">
+      <div class="review-head">
+        <h2 id="largeTypeTitle">大字查看 <span id="largeTypeCount"></span></h2>
+        <button type="button" class="close-tool" id="closeLargeType" aria-label="隐藏密码">×</button>
+      </div>
+      <div id="largeTypeGrid" aria-hidden="true" dir="ltr"></div>
+      <div class="type-footer">
+        <div><span class="type-digit">数字</span><span class="type-symbol">符号</span><span>字母</span></div>
+        <span id="largeTypeHint">按 Esc 或切换窗口即隐藏</span>
+      </div>
+    </dialog>
+    <dialog id="shortcutsDialog" class="review" aria-labelledby="shortcutsTitle">
+      <div class="review-head">
+        <h2 id="shortcutsTitle">键盘快捷键</h2>
+        <button type="button" class="close-tool" aria-label="关闭快捷键" id="closeShortcuts">×</button>
+      </div>
+      <div class="shortcut-grid">
+        <section>
+          <h3>查找和取用</h3>
+          <div>搜索记录 <kbd data-key="F"></kbd></div>
+          <div>预选搜索结果 <kbd>↑ ↓</kbd></div>
+          <div>打开记录 <kbd>Enter</kbd></div>
+          <div>复制账号 <kbd data-key="Shift U"></kbd></div>
+          <div>复制密码 <kbd data-key="Shift P"></kbd></div>
+          <div>返回或关闭 <kbd>Esc</kbd></div>
+          <div>锁定保险箱 <kbd data-key="L"></kbd></div>
+        </section>
+        <section>
+          <h3>新增和整理</h3>
+          <div>新增记录 <kbd data-key="N"></kbd></div>
+          <div>新增分组 <kbd data-key="Shift N"></kbd></div>
+          <div>编辑当前记录 <kbd data-key="E"></kbd></div>
+          <div>列表中重命名 <kbd>F2</kbd></div>
+          <div>保存 <kbd data-key="S"></kbd></div>
+          <div>保存并继续补用途 <kbd data-key="Shift S"></kbd></div>
+          <div>撤销移动或移入回收站 <kbd data-key="Z"></kbd></div>
+        </section>
+      </div>
+      <p id="shortcutNote"></p>
+    </dialog>
+    <dialog id="accountDialog" class="review" aria-labelledby="accountTitle">
+      <div class="review-head">
+        <h2 id="accountTitle">切换账号</h2>
+        <button type="button" class="close-tool" aria-label="关闭账号切换" id="accountClose">×</button>
+      </div>
+      <div class="peer-filter">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="peerSearch" type="text" placeholder="搜索用途、账号或分组" autocomplete="off" spellcheck="false" aria-label="搜索同站账号" role="combobox" aria-controls="peerChoices" aria-expanded="true" aria-autocomplete="list"/>
+        <span id="peerCount" role="status"></span>
+      </div>
+      <div class="vault-list" id="peerChoices" role="listbox" aria-label="同站账号">
+        <p id="peerEmpty" class="hidden">没有匹配的账号</p>
+      </div>
+      <div class="peer-help"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 切换</span><button id="addPeer" type="button" class="text-btn" title="沿用当前记录的名称、网址和分组">＋ 新增同站账号</button></div>
+    </dialog>
+    <dialog id="healthDialog" class="review" aria-labelledby="healthTitle" aria-describedby="healthIntro">
+      <div class="review-head"><h2 id="healthTitle">密码健康</h2><button class="close-tool" type="button" id="healthClose" aria-label="关闭密码健康">×</button></div>
+      <p id="healthIntro"></p>
+      <div class="review-options risks">
+        <button type="button" data-risk="reused">重复使用<strong></strong></button>
+        <button type="button" data-risk="weak">过短或单一<strong></strong></button>
+        <button type="button" data-risk="old">一年未改<strong></strong></button>
+      </div>
+      <p id="healthReason" aria-live="polite"></p>
+      <div id="reuseNav" class="hidden">
+        <strong id="reuseGroup" role="status"></strong>
+        <button type="button" id="prevReuseGroup" class="text-btn">上一组</button>
+        <button type="button" id="nextReuseGroup" class="text-btn">下一组</button>
+      </div>
+      <div id="healthList"></div>
+      <div id="healthPages" class="review-actions">
+        <span id="healthPage" aria-live="polite"></span>
+        <button type="button" class="secondary-btn" id="healthPrev">上一页</button>
+        <button type="button" class="secondary-btn" id="healthNext">下一页</button>
+      </div>
+    </dialog>
+
+    <dialog id="conflictDialog" class="review" aria-labelledby="conflictTitle" aria-describedby="conflictIntro">
+      <div class="review-head"><h2 id="conflictTitle">选择要保留的版本</h2><span id="conflictProgress" aria-live="polite"></span></div>
+      <p id="conflictIntro">两端的修改不同。请选择要保留的完整版本，确认前不会应用任何选择。</p>
+      <div class="choice-meter" aria-hidden="true"><span id="choiceFill"></span></div>
+      <div id="conflictDescription">
+        <p id="conflictFields" aria-live="polite"></p>
+        <button class="text-btn" type="button" id="browseConflicts" aria-controls="choiceList">查看目录</button>
+      </div>
+      <div class="review-options" id="conflictOptions">
+        <button type="button" data-side="local" aria-pressed="false">保留本机<span class="preview"></span></button>
+        <button type="button" data-side="remote" aria-pressed="false">保留云端<span class="preview"></span></button>
+      </div>
+      <section class="hidden" id="conflictReview" aria-label="选择汇总">
+        <p id="removalSummary" class="hidden"></p>
+        <div id="choiceList"></div>
+        <div id="choicePages" class="review-actions hidden">
+          <span id="choicePage" aria-live="polite"></span>
+          <button type="button" class="text-btn" id="choicePrev">上一页</button>
+          <button type="button" class="text-btn" id="choiceNext">下一页</button>
+        </div>
+      </section>
+      <div class="review-actions">
+        <button type="button" class="text-btn" id="conflictCancel">取消</button>
+        <span id="choiceSummary" role="status"></span>
+        <button type="button" class="secondary-btn" id="conflictPrev">上一条</button>
+        <button type="button" class="primary-btn hidden" id="jumpPending">转到未处理项</button>
+        <button type="button" class="primary-btn" id="conflictNext" disabled>下一条</button>
+        <button type="button" class="primary-btn hidden" id="conflictApply" disabled>应用选择并同步</button>
+      </div>
+    </dialog>
+
+    <script src="../../node_modules/pinyin-pro/dist/index.js"></script>
+    <script src="./vault-search.js"></script>
+    <script src="./vault-list.js"></script>
+    <script src="./vault-health.js"></script>
+    <script src="./review-panels.js"></script>
+    <script src="./password-generator.js"></script>
+    <script src="./large-type.js"></script>
+    <script src="./backup-restore.js"></script>
+    <script src="./desktop-ui.js"></script>
+    <script src="./entry-preview.js"></script>
+    <script src="./list-interactions.js"></script>
+    <script src="./copy-feedback.js"></script>
     <script src="./script.js"></script>
   </body>
 </html>

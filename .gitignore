@@ -3,3 +3,36 @@ dist/
 .env
 *.log
 .DS_Store
+
+# Android, local configuration and build products
+.gradle/
+.gradle-home/
+.idea/
+android/**/build/
+signing/
+local.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+*.iml
+.externalNativeBuild/
+.cxx/
+*.p12
+*.pfx
+*.pem
+*.key
+.env.*
+coverage/
+
+# Never commit local vault copies or interrupted test data.
+tests/.dense-*-test-*/
+vault.json
+data-key.json
+biometric.json
+recovery.json
+sync.json
+backups/
+
+# Screenshots produced only by the synthetic renderer check
+/artifacts/

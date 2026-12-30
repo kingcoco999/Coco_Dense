@@ -1,9 +1,14 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell, systemPreferences, powerMonitor, clipboard } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { Readable, Transform } = require("node:stream");
-const { pipeline } = require("node:stream/promises");
+const { isDeepStrictEqual } = require("node:util");
+const { atomicWrite, atomicWriteJson, createClipboardOwner } = require("./main-storage");
+const { registerImport } = require("./main-import");
+const {
+  indexEntries, makeSyncIndex, planVaultSync, remotePrecondition, encodeRemoteVault, readVaultResponse,
+} = require("./main-sync");
+const { RELEASES, selectReleaseAsset, fetchLatestRelease, downloadReleaseAsset, verifyFile } = require("./main-update");
 const { getPlatformConfig } = require("../platforms");
 
 let loginWindow = null;
@@ -11,9 +16,20 @@ let vaultWindow = null;
 let vaultCache = null;
 let activeMasterPassword = "";
 let activeDataKey = "";
+let vaultFingerprint = "";
+let vaultTasks = new AbortController();
+let cancelImport;
+let restoreReceipt = null;
+let pendingSyncChoice = null;
+let pendingSyncReceipt = null;
+let syncingSession = null;
+const clipboardOwner = createClipboardOwner(clipboard);
+let justCreatedVault = false;
 let unlockFailures = 0;
 let unlockLockedUntil = 0;
 let isQuitting = false;
+let editorOpen = false;
+let exitRequest = "";
 
 const IV_LENGTH = 12;
 const KEY_LENGTH = 32;
@@ -30,16 +46,16 @@ const VAULT_FORMAT_V2 = "coco-dense-envelope-v2";
 const VAULT_FORMAT_V3 = "coco-dense-envelope-v3";
 const REMOTE_WRITE_VERIFY_ATTEMPTS = 6;
 const REMOTE_WRITE_VERIFY_DELAY_MS = 700;
-const GITHUB_RELEASES_URL = "https://api.github.com/repos/is-coco/Coco_Dense/releases?per_page=50";
-const GITHUB_DOWNLOAD_MIRRORS = [
-  "https://ghfast.top/",
-  "https://ghproxy.cn/",
-];
+const APP_NAME = "Coco_Dense";
+// 0.2.x used the package name for Electron userData. Keep the vault and single-instance lock in that directory.
+if (!app.commandLine.hasSwitch("user-data-dir")) {
+  const dataDir = path.join(app.getPath("appData"), "coco-dense");
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  app.setPath("userData", dataDir);
+}
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 let currentDownloadController = null;
-let currentDownloadFilePath = null;
-let lastDownloadedFilePath = "";
-let downloadCancelledByUser = false;
+let lastDownload = null;
 
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -71,6 +87,9 @@ function stableJsonHash(value) {
 }
 
 function deriveKey(masterPassword, saltBase64, rounds = PBKDF2_ROUNDS) {
+  if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > 5000000) {
+    throw new Error("无效的密钥派生轮数");
+  }
   return crypto.pbkdf2Sync(
     String(masterPassword ?? ""),
     Buffer.from(saltBase64, "base64"),
@@ -167,22 +186,17 @@ function decryptWithVaultKey(vaultKey, wrapped) {
 }
 
 function decodeVaultEntries(vaultKey, encryptedEntries) {
-  if (Array.isArray(encryptedEntries)) {
-    return encryptedEntries.map((item) => decryptWithVaultKey(vaultKey, item?.sealed || item));
+  try {
+    if (!encryptedEntries || typeof encryptedEntries !== "object") throw new Error();
+    const items = Array.isArray(encryptedEntries) ? encryptedEntries : Object.values(encryptedEntries);
+    return items.map((item) => {
+      const entry = decryptWithVaultKey(vaultKey, item?.sealed || item);
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error();
+      return entry;
+    });
+  } catch {
+    throw makeUnlockError("保险箱中有无法读取的记录，请恢复完整备份", "CORRUPT_ENTRIES");
   }
-  if (encryptedEntries && typeof encryptedEntries === "object") {
-    return Object.values(encryptedEntries)
-      .map((item) => {
-        if (!item || typeof item !== "object") return null;
-        try {
-          return decryptWithVaultKey(vaultKey, item?.sealed || item);
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean);
-  }
-  return [];
 }
 
 function isEnvelopeVault(vault) {
@@ -308,11 +322,11 @@ function decryptVault(masterPassword, vault, options = {}) {
     };
   }
 
-  return {
-    legacy: true,
-    vaultKey: null,
-    payload: decryptLegacyJson(masterPassword, vault),
-  };
+  const payload = decryptLegacyJson(masterPassword, vault);
+  if (!Array.isArray(payload?.entries) || payload.entries.some((entry) => !entry || typeof entry !== "object")) {
+    throw makeUnlockError("旧版保险箱记录格式不完整，请从备份恢复", "CORRUPT_ENTRIES");
+  }
+  return { legacy: true, vaultKey: null, payload };
 }
 
 function decryptJson(masterPassword, vault, options = {}) {
@@ -360,25 +374,78 @@ function defaultVault() {
 
 function loadVaultFile() {
   const filePath = getVaultFilePath();
-  if (!fs.existsSync(filePath)) {
-    return { exists: false, corrupted: false, data: null };
-  }
-
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    if (!raw || typeof raw !== "object") {
+    const source = fs.readFileSync(filePath, "utf8");
+    const raw = JSON.parse(source);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return { exists: true, corrupted: true, data: null };
     }
-    return { exists: true, corrupted: false, data: raw };
-  } catch {
+    return { exists: true, corrupted: false, data: raw, fingerprint: fileFingerprint(source) };
+  } catch (error) {
+    if (error.code === "ENOENT") return { exists: false, corrupted: false, data: null };
     return { exists: true, corrupted: true, data: null };
   }
 }
 
-function saveVaultFile(content) {
+function fileFingerprint(source) {
+  return crypto.createHash("sha256").update(source).digest("hex");
+}
+
+// An absent file is a real precondition during first creation. Hash the raw
+// bytes even for a damaged file so a deliberate restore remains possible.
+function currentVaultFingerprint() {
+  try {
+    return fileFingerprint(fs.readFileSync(getVaultFilePath()));
+  } catch (error) {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  }
+}
+
+// Bind every renderer-editable snapshot to the encrypted bytes it came from.
+// Keep the revision outside the vault so it cannot enter exports or WebDAV.
+function vaultSnapshot(vault = vaultCache) {
+  return { vault, revision: vaultFingerprint };
+}
+
+function invalidateVaultTasks() {
+  cancelImport?.();
+  restoreReceipt = null;
+  pendingSyncChoice = null;
+  pendingSyncReceipt = null;
+  vaultTasks.abort(new Error("保险箱已锁定或内容已变更，请重新操作"));
+  vaultTasks = new AbortController();
+}
+
+function assertUnchanged(state = loadVaultFile()) {
+  if (!vaultFingerprint || state.fingerprint !== vaultFingerprint) {
+    throw makeUnlockError("本地保险箱已被修改或损坏，请重新解锁后再试", "VAULT_CHANGED");
+  }
+}
+
+function saveVaultFile(content, expected = vaultFingerprint, prepare) {
+  const source = JSON.stringify(content, null, 2);
   const filePath = getVaultFilePath();
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(content, null, 2), "utf8");
+  let undo;
+  const check = () => {
+    if (expected !== currentVaultFingerprint()) {
+      throw makeUnlockError("保存前本地文件发生变更，请重新解锁", "VAULT_CHANGED");
+    }
+  };
+  try {
+    atomicWrite(filePath, source, () => {
+      check();
+      if (prepare) {
+        undo = prepare();
+        check();
+      }
+    });
+  } catch (error) {
+    undo?.();
+    throw error;
+  }
+  vaultFingerprint = fileFingerprint(source);
+  invalidateVaultTasks();
 }
 
 function getVaultFilePath() {
@@ -408,7 +475,9 @@ function normalizeRemotePath(remotePath) {
 }
 
 function normalizeAppPassword(appPassword) {
-  return String(appPassword ?? "").replace(/\s+/g, "");
+  // Spaces may be part of the provider's password. Only an empty field means
+  // "keep using the saved one" for the same account.
+  return String(appPassword ?? "");
 }
 
 function normalizeServerUrl(serverUrl) {
@@ -418,6 +487,7 @@ function normalizeServerUrl(serverUrl) {
   if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
     throw new Error("WebDAV 地址只允许 http 或 https");
   }
+  if (parsed.username || parsed.password) throw new Error("WebDAV 地址不能包含账号或密码");
   if (!parsed.pathname.endsWith("/")) {
     parsed.pathname = `${parsed.pathname}/`;
   }
@@ -439,7 +509,7 @@ function decryptLocalSecret(secret) {
   return safeStorage.decryptString(Buffer.from(secret, "base64"));
 }
 
-function loadSyncConfig({ includePassword = false } = {}) {
+function loadSyncConfig({ includePassword = false, allowPaused = false } = {}) {
   const filePath = getSyncConfigFilePath();
   if (!fs.existsSync(filePath)) {
     return {
@@ -450,6 +520,7 @@ function loadSyncConfig({ includePassword = false } = {}) {
       updatedAt: "",
       lastSyncedAt: "",
       lastCheckedAt: "",
+      localPending: false,
       appPassword: "",
     };
   }
@@ -457,17 +528,21 @@ function loadSyncConfig({ includePassword = false } = {}) {
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
     const config = {
-      configured: Boolean(raw?.serverUrl && raw?.username && raw?.password),
+      configured: Boolean(!raw?.pausedAfterImport && raw?.serverUrl && raw?.username && raw?.password),
+      pausedAfterImport: Boolean(raw?.pausedAfterImport),
       serverUrl: String(raw?.serverUrl ?? ""),
       username: String(raw?.username ?? ""),
       remotePath: normalizeRemotePath(raw?.remotePath),
       updatedAt: String(raw?.updatedAt ?? ""),
       lastSyncedAt: String(raw?.lastSyncedAt ?? ""),
       lastCheckedAt: String(raw?.lastCheckedAt ?? ""),
+      localPending: Boolean(raw.localPending || (raw.localFingerprint && vaultFingerprint && raw.localFingerprint !== vaultFingerprint)),
       appPassword: "",
     };
-    if (includePassword && config.configured) {
+    if (includePassword && (config.configured || (allowPaused && config.pausedAfterImport))) {
       config.appPassword = decryptLocalSecret(raw.password);
+      config.remoteFingerprint = raw.remoteFingerprint || "";
+      config.baseline = raw.baseline;
     }
     return config;
   } catch {
@@ -480,6 +555,7 @@ function loadSyncConfig({ includePassword = false } = {}) {
       updatedAt: "",
       lastSyncedAt: "",
       lastCheckedAt: "",
+      localPending: false,
       appPassword: "",
     };
   }
@@ -494,13 +570,18 @@ function saveSyncConfig(config) {
       previous = {};
     }
   }
+  if (previous.pausedAfterImport && config.confirmAfterImport !== true) {
+    return { ok: false, error: "同步已暂停，请先确认关联当前保险箱与远端文件" };
+  }
   const serverUrl = normalizeServerUrl(config.serverUrl);
   const username = String(config.username ?? "").trim();
   const remotePath = normalizeRemotePath(config.remotePath);
   const appPassword = normalizeAppPassword(config.appPassword);
   if (!serverUrl) return { ok: false, error: "请填写 WebDAV 地址" };
   if (!username) return { ok: false, error: "请填写 WebDAV 用户名" };
-  if (!appPassword && !previous.password) return { ok: false, error: "请填写 WebDAV 应用密码" };
+  if (!appPassword && (!previous.password || previous.serverUrl !== serverUrl || previous.username !== username)) {
+    return { ok: false, error: "修改地址或账号后，请重新填写 WebDAV 应用密码" };
+  }
 
   const sameTarget =
     String(previous.serverUrl ?? "") === serverUrl &&
@@ -513,61 +594,109 @@ function saveSyncConfig(config) {
     remotePath,
     password: appPassword ? encryptLocalSecret(appPassword) : previous.password,
     updatedAt: new Date().toISOString(),
+    remoteFingerprint: sameTarget ? previous.remoteFingerprint || "" : "",
+    localFingerprint: sameTarget ? previous.localFingerprint || "" : "",
+    localPending: sameTarget && Boolean(previous.localPending),
+    baseline: sameTarget ? previous.baseline : undefined,
     lastSyncedAt: sameTarget ? String(previous.lastSyncedAt ?? "") : "",
     lastCheckedAt: sameTarget ? String(previous.lastCheckedAt ?? "") : "",
   };
+  // Manual sync may be run with a new form before "Save configuration".
+  // Only attach the sealed receipt to that exact destination and vault.
+  if (pendingSyncReceipt?.target === syncTarget(content)) {
+    Object.assign(content, pendingSyncReceipt.status);
+  }
   fs.mkdirSync(path.dirname(getSyncConfigFilePath()), { recursive: true });
-  fs.writeFileSync(getSyncConfigFilePath(), JSON.stringify(content, null, 2), "utf8");
+  atomicWriteJson(getSyncConfigFilePath(), content);
+  if (pendingSyncReceipt?.target === syncTarget(content)) pendingSyncReceipt = null;
+  if (!sameTarget || appPassword || previous.pausedAfterImport) invalidateVaultTasks();
   return { ok: true, config: loadSyncConfig() };
 }
 
-function touchSyncLastSyncedAt(config, timestamp = new Date().toISOString()) {
-  const filePath = getSyncConfigFilePath();
-  if (!fs.existsSync(filePath)) return timestamp;
-  try {
-    const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    const sameTarget =
-      normalizeServerUrl(raw?.serverUrl) === config.serverUrl &&
-      String(raw?.username ?? "").trim() === config.username &&
-      normalizeRemotePath(raw?.remotePath) === config.remotePath;
-    if (!sameTarget) return timestamp;
-    fs.writeFileSync(
-      filePath,
-      JSON.stringify({
-        ...raw,
-        lastSyncedAt: timestamp,
-        lastCheckedAt: timestamp,
-      }, null, 2),
-      "utf8",
-    );
-  } catch {
-    return timestamp;
-  }
-  return timestamp;
+function syncTarget(config) {
+  return stableJsonHash([config.serverUrl, config.username, config.remotePath]);
 }
 
-function touchSyncLastCheckedAt(config, timestamp = new Date().toISOString()) {
-  const filePath = getSyncConfigFilePath();
-  if (!fs.existsSync(filePath)) return timestamp;
+// Use a separate, purpose-bound subkey of this vault's random key. No record
+// values, unkeyed password digests or extra key material go into sync.json.
+function withBaselineKey(wrapped, fn) {
+  const password = isDataKeyVault(wrapped) ? activeDataKey : activeMasterPassword;
+  const key = decryptBufferWithPassword(password, wrapped.key);
+  let subkey;
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    const sameTarget =
-      normalizeServerUrl(raw?.serverUrl) === config.serverUrl &&
-      String(raw?.username ?? "").trim() === config.username &&
-      normalizeRemotePath(raw?.remotePath) === config.remotePath;
-    if (!sameTarget) return timestamp;
-    fs.writeFileSync(
-      filePath,
-      JSON.stringify({
-        ...raw,
-        lastCheckedAt: timestamp,
-      }, null, 2),
-      "utf8",
-    );
-  } catch {
-    return timestamp;
+    subkey = crypto.createHmac("sha256", key).update("coco-dense-sync-index-v1").digest();
+    return fn(subkey);
+  } finally {
+    key.fill(0);
+    subkey?.fill(0);
   }
-  return timestamp;
+}
+
+function openSyncIndex(config, wrapped) {
+  if (!config.baseline || !config.remoteFingerprint) return null;
+  try {
+    const base = withBaselineKey(wrapped, (key) => decryptWithVaultKey(key, config.baseline));
+    if (base.target === syncTarget(config) && base.remote === config.remoteFingerprint) return base.index;
+  } catch {
+    // Missing or invalid history means every differing pair needs review.
+  }
+  return null;
+}
+
+function sealSyncIndex(config, wrapped, remote, index) {
+  return withBaselineKey(wrapped, (key) => encryptWithVaultKey(key, {
+    target: syncTarget(config), remote, index,
+  }));
+}
+
+function touchSyncStatus(config, receipt) {
+  const timestamp = new Date().toISOString();
+  const target = syncTarget(config);
+  const filePath = getSyncConfigFilePath();
+  const status = { lastCheckedAt: timestamp };
+  if (receipt) {
+    Object.assign(status, receipt, {
+      localFingerprint: vaultFingerprint,
+      lastSyncedAt: receipt.localPending ? config.lastSyncedAt : timestamp,
+    });
+    pendingSyncReceipt = { target, status };
+  }
+  try {
+    if (!fs.existsSync(filePath)) return status;
+    const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    if (raw.pausedAfterImport || syncTarget(raw) !== target) return status;
+    atomicWriteJson(filePath, { ...raw, ...status });
+    if (receipt) pendingSyncReceipt = null;
+  } catch {
+    // The vault may already have committed. Report the missing receipt and
+    // allow the next explicit save or sync to repair the status.
+    return { ...status, statusWarning: "保险箱已保存，但同步状态写入失败，请重新同步" };
+  }
+  return status;
+}
+
+// Pause before replacing the vault so a crash cannot link an imported backup
+// to a previous account. Never forward stored credentials during auto-sync.
+function replaceVaultAndPauseSync(next, expected = "") {
+  const filePath = getSyncConfigFilePath();
+  const source = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
+  let saved;
+  try { saved = source ? JSON.parse(source) : null; }
+  catch { /* Corrupt configurations are already disabled. */ }
+  const pause = Boolean(saved?.serverUrl && saved?.username && saved?.password);
+  if (pause) {
+    atomicWriteJson(filePath, {
+      ...saved, pausedAfterImport: true, remoteFingerprint: "", lastCheckedAt: "", lastSyncedAt: "",
+      baseline: undefined, localFingerprint: "", localPending: false,
+    });
+  }
+  try {
+    saveVaultFile(next, expected);
+  } catch (error) {
+    if (pause) atomicWrite(filePath, source);
+    throw error;
+  }
+  return pause;
 }
 
 function buildWebdavUrl(config, remotePath = config.remotePath) {
@@ -591,14 +720,23 @@ function webdavAuthHeader(config) {
 }
 
 async function webdavRequest(config, method, remotePath, options = {}) {
+  config.signal.throwIfAborted();
   const response = await fetch(buildWebdavUrl(config, remotePath), {
+    signal: AbortSignal.any([config.signal, AbortSignal.timeout(30000)]),
+    redirect: "error",
+    cache: "no-store",
     method,
     headers: {
       Authorization: webdavAuthHeader(config),
       ...options.headers,
     },
     body: options.body,
+  }).catch((error) => {
+    config.signal.throwIfAborted();
+    throw new Error(error?.name === "TimeoutError" ? "WebDAV 请求超时，请稍后重试" : "无法连接 WebDAV，请检查网络、地址和证书");
   });
+  if (method !== "GET" || !response.ok) await response.body?.cancel().catch(() => {});
+  config.signal.throwIfAborted();
   return response;
 }
 
@@ -629,114 +767,24 @@ async function ensureWebdavDirectory(config) {
   return { ok: true };
 }
 
-function comparableEntryTime(entry) {
-  return Date.parse(entry?.updatedAt || entry?.lastUsedAt || entry?.createdAt || "") || 0;
-}
-
-function normalizeFolderPriority(priority) {
-  return ["red", "yellow", "blue", "green"].includes(priority) ? priority : "green";
-}
-
-function comparableFolderTime(folder, fallbackTime = 0) {
-  return Date.parse(folder?.updatedAt || "") || fallbackTime;
-}
-
-function mergeVaultSettings(localSettings, remoteSettings, localPayloadTime = 0, remotePayloadTime = 0) {
-  const local = localSettings && typeof localSettings === "object" ? localSettings : {};
-  const remote = remoteSettings && typeof remoteSettings === "object" ? remoteSettings : {};
-  const preferLocal = localPayloadTime >= remotePayloadTime;
-  const preferred = preferLocal ? local : remote;
-  const secondary = preferLocal ? remote : local;
-  const foldersById = new Map();
-  const pushFolders = (folders, fallbackTime) => {
-    (Array.isArray(folders) ? folders : []).forEach((folder) => {
-      const id = String(folder?.id || "").trim();
-      const name = String(folder?.name || "").trim();
-      if (!id || !name) return;
-      const candidate = {
-        id,
-        name,
-        priority: normalizeFolderPriority(folder?.priority),
-        updatedAt: folder?.updatedAt || "",
-      };
-      const current = foldersById.get(id);
-      if (!current || comparableFolderTime(candidate, fallbackTime) >= comparableFolderTime(current, fallbackTime)) {
-        foldersById.set(id, candidate);
-      }
-    });
-  };
-
-  pushFolders(remote.folders, remotePayloadTime);
-  pushFolders(local.folders, localPayloadTime);
-
-  const merged = {
-    ...secondary,
-    ...preferred,
-    folders: Array.from(foldersById.values()).map((folder) => ({
-      id: folder.id,
-      name: folder.name,
-      priority: folder.priority,
-    })),
-  };
-
-  if (!merged.folders.length) {
-    delete merged.folders;
-  }
-
-  return merged;
-}
-
-function mergeVaultPayloads(localPayload, remotePayload) {
-  const byId = new Map();
-  [...(remotePayload?.entries || []), ...(localPayload?.entries || [])].forEach((entry) => {
-    if (!entry?.id) return;
-    const current = byId.get(entry.id);
-    if (!current || comparableEntryTime(entry) >= comparableEntryTime(current)) {
-      byId.set(entry.id, entry);
-    }
-  });
-  const localTime = Date.parse(localPayload?.updatedAt || "") || 0;
-  const remoteTime = Date.parse(remotePayload?.updatedAt || "") || 0;
-  const now = new Date().toISOString();
+function resolveSyncConfig(candidate = {}, { testOnly = false } = {}) {
+  const stored = loadSyncConfig({ includePassword: true, allowPaused: testOnly });
+  if (stored.pausedAfterImport && !testOnly) throw new Error("同步已暂停，请重新确认关联远端文件");
+  const serverUrl = normalizeServerUrl(candidate.serverUrl ?? stored.serverUrl);
+  const username = String(candidate.username ?? stored.username).trim();
+  const sameAccount = serverUrl === stored.serverUrl && username === stored.username;
+  const remotePath = normalizeRemotePath(candidate.remotePath ?? stored.remotePath);
+  const sameTarget = sameAccount && remotePath === stored.remotePath;
   return {
-    version: 1,
-    createdAt: localPayload?.createdAt || remotePayload?.createdAt || now,
-    updatedAt: now,
-    entries: Array.from(byId.values()),
-    settings: mergeVaultSettings(localPayload?.settings, remotePayload?.settings, localTime, remoteTime),
-  };
-}
-
-function payloadUpdatedTime(payload) {
-  return Date.parse(payload?.updatedAt || "") || 0;
-}
-
-function payloadHasEntries(payload) {
-  return Array.isArray(payload?.entries) && payload.entries.some((entry) => entry && !entry.deletedAt);
-}
-
-function payloadHasFolders(payload) {
-  return Array.isArray(payload?.settings?.folders) && payload.settings.folders.some((folder) => folder?.id && folder?.name);
-}
-
-function payloadHasMeaningfulData(payload) {
-  return payloadHasEntries(payload) || payloadHasFolders(payload);
-}
-
-function resolveSyncConfig(candidate = {}) {
-  const stored = loadSyncConfig({ includePassword: true });
-  const config = {
-    serverUrl: candidate.serverUrl ?? stored.serverUrl,
-    username: candidate.username ?? stored.username,
-    remotePath: candidate.remotePath ?? stored.remotePath,
-    appPassword: candidate.appPassword || stored.appPassword,
-  };
-  return {
-    ...config,
-    serverUrl: normalizeServerUrl(config.serverUrl),
-    username: String(config.username ?? "").trim(),
-    remotePath: normalizeRemotePath(config.remotePath),
-    appPassword: normalizeAppPassword(config.appPassword),
+    serverUrl,
+    username,
+    remotePath,
+    remoteFingerprint: sameTarget ? stored.remoteFingerprint : "",
+    lastSyncedAt: sameTarget ? stored.lastSyncedAt : "",
+    localPending: sameTarget && Boolean(stored.localPending),
+    baseline: sameTarget ? stored.baseline : undefined,
+    appPassword: normalizeAppPassword(candidate.appPassword) || (sameAccount ? stored.appPassword : ""),
+    signal: vaultTasks.signal,
   };
 }
 
@@ -749,30 +797,25 @@ function validateSyncConfig(config) {
 
 async function readRemoteVault(config, masterPassword) {
   const response = await webdavRequest(config, "GET");
+  config.signal.throwIfAborted();
   if (response.status === 404) {
     return { ok: true, exists: false, payload: null };
   }
   if (!response.ok) {
     return { ok: false, error: webdavStatusError(response.status, "读取远端文件失败") };
   }
-
-  const wrapped = await response.json();
+  const etag = response.headers.get("etag");
+  const wrapped = await readVaultResponse(response, config.signal);
+  config.signal.throwIfAborted();
+  const fingerprint = stableJsonHash(wrapped);
+  // A known last-sync version can be safely replaced after a password or key
+  // rotation. A different version must first be decrypted and merged.
+  if (config.base && fingerprint === config.remoteFingerprint) {
+    return { ok: true, exists: true, knownVersion: true, etag, wrapped, fingerprint };
+  }
+  let decrypted;
   try {
-    const decrypted = decryptVault(masterPassword, wrapped, { dataKey: activeDataKey });
-    const nextWrapped = decrypted.legacy
-      ? encryptJson(masterPassword, decrypted.payload, {
-        dataKey: activeDataKey,
-        vaultKey: decrypted.vaultKey || undefined,
-        format: activeDataKey ? "v3" : "v2",
-      })
-      : wrapped;
-    return {
-      ok: true,
-      exists: true,
-      payload: decrypted.payload,
-      wrapped: nextWrapped,
-      legacy: decrypted.legacy,
-    };
+    decrypted = decryptVault(masterPassword, wrapped, { dataKey: activeDataKey });
   } catch (error) {
     if (error?.code === "DATA_KEY_REQUIRED") {
       return {
@@ -788,80 +831,269 @@ async function readRemoteVault(config, masterPassword) {
         error: "云端保险箱的数据钥匙与本机不同，请到设置的数据钥匙页面输入正确钥匙",
       };
     }
-    if (error?.code === "MASTER_PASSWORD_INVALID") {
-      return { ok: false, error: "远端文件无法解密，请确认主密码是否一致" };
+    if (error?.code === "CORRUPT_ENTRIES") {
+      return { ok: false, error: error.message };
     }
     return { ok: false, error: "远端文件无法解密，请确认主密码是否一致" };
   }
+  decrypted.vaultKey?.fill(0);
+  indexEntries(decrypted.payload);
+  return { ok: true, exists: true, etag, fingerprint, payload: decrypted.payload, wrapped };
 }
 
-async function writeRemoteVault(config, wrapped) {
-  const expectedHash = stableJsonHash(wrapped);
-  const response = await webdavRequest(config, "PUT", undefined, {
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(wrapped, null, 2),
-  });
-  if (!response.ok) {
+function remoteMissing(config, remote) {
+  if (remote.exists || !(config.remoteFingerprint || config.lastSyncedAt)) return null;
+  return {
+    ok: false, remoteMissing: true,
+    error: "云端文件已不存在，已暂停同步。请确认路径后手动上传。",
+  };
+}
+
+async function writeRemoteVault(config, body, expectedHash, previous) {
+  config.signal.throwIfAborted();
+  const condition = remotePrecondition(previous);
+  if (!condition) throw new Error("服务器未提供强 ETag，无法安全覆盖云端文件");
+  // An interrupted PUT may already be committed. Never resend it. The same
+  // read-back check as a successful response can establish the final state.
+  let response;
+  try {
+    response = await webdavRequest(config, "PUT", undefined, {
+      headers: { "Content-Type": "application/json", ...condition },
+      body,
+    });
+  } catch {
+    config.signal.throwIfAborted();
+  }
+  if (response?.status === 412) {
+    return { ok: false, needsMerge: true, stale: true, error: "云端在同步期间已发生变化，请重新合并" };
+  }
+  if (response && !response.ok) {
     return { ok: false, error: webdavStatusError(response.status, "上传失败") };
   }
 
+  let readFailures = 0;
   for (let attempt = 0; attempt < REMOTE_WRITE_VERIFY_ATTEMPTS; attempt += 1) {
+    config.signal.throwIfAborted();
     if (attempt > 0) await sleep(REMOTE_WRITE_VERIFY_DELAY_MS);
-    const verifyResponse = await webdavRequest(config, "GET");
+    let verifyResponse;
+    try {
+      verifyResponse = await webdavRequest(config, "GET");
+    } catch (error) {
+      config.signal.throwIfAborted();
+      // Tolerate a transient disconnect but bound delays on a lost network.
+      if (++readFailures >= 2) throw error;
+      continue;
+    }
     if (!verifyResponse.ok) continue;
     try {
-      const remoteWrapped = await verifyResponse.json();
+      const remoteWrapped = await readVaultResponse(verifyResponse, config.signal);
       if (stableJsonHash(remoteWrapped) === expectedHash) {
-        return { ok: true, lastSyncedAt: touchSyncLastSyncedAt(config) };
+        return { ok: true, fingerprint: expectedHash };
       }
     } catch {
+      config.signal.throwIfAborted();
       // Keep retrying until WebDAV returns the JSON we just wrote.
     }
   }
 
   return {
     ok: false,
-    error: "上传后未能确认云端文件已更新，请稍后重试",
+    unverified: true,
+    error: "上传后未能确认云端文件已更新，本机仍保留原版，请重新同步",
   };
 }
 
-function applySyncedVault(masterPassword, payload, wrapped) {
-  saveVaultFile(wrapped);
-  vaultCache = payload;
-  activeMasterPassword = String(masterPassword ?? "");
-  if (biometricStatus().configured) {
-    saveBiometricSecret(masterPassword);
+function encryptVaultForSave(masterPassword, payload, { exportCopy = false } = {}) {
+  if (!isVaultUnlocked() || masterPassword !== activeMasterPassword) {
+    throw makeUnlockError("请先解锁保险箱", "VAULT_LOCKED");
   }
-  broadcastStatus();
-  broadcastVaultUpdated(payload, activeMasterPassword);
+  if (!Array.isArray(payload?.entries)) throw new Error("记录格式不正确，已取消保存");
+  const state = loadVaultFile();
+  assertUnchanged(state);
+  const wrapped = state.data;
+  const dataKey = getSessionDataKey();
+  if (exportCopy || (!isEnvelopeVault(wrapped) && !isDataKeyVault(wrapped)) ||
+      Boolean(isDataKeyVault(wrapped)) !== Boolean(dataKey)) {
+    return encryptJson(masterPassword, payload, { dataKey });
+  }
+
+  // Only reuse authenticated envelopes from the *same* unlocked file. Neither
+  // password changes nor imports pass through this path. Newly sealed records
+  // always get a fresh IV, and we do not keep a decrypted key between writes.
+  const key = decryptBufferWithPassword(dataKey || masterPassword, wrapped.key);
+  try {
+    const previous = new Map();
+    if (Array.isArray(wrapped.entries) && wrapped.entries.length === vaultCache.entries.length) {
+      vaultCache.entries.forEach((entry, i) => {
+        const item = wrapped.entries[i];
+        if (entry.id && item?.sealed && item.id === entry.id) previous.set(entry.id, { entry, item });
+      });
+    }
+    const now = new Date().toISOString();
+    const meta = {
+      version: payload.version || 1,
+      createdAt: payload.createdAt || now,
+      updatedAt: payload.updatedAt || now,
+    };
+    return {
+      ...wrapped,
+      meta: encryptWithVaultKey(key, meta),
+      settings: encryptWithVaultKey(key, payload.settings || {}),
+      entries: payload.entries.map((entry) => {
+        const old = previous.get(entry.id);
+        if (old && isDeepStrictEqual(old.entry, entry)) return old.item;
+        return {
+          id: String(entry.id ?? ""),
+          updatedAt: String(entry.updatedAt || entry.lastUsedAt || entry.createdAt || ""),
+          deletedAt: String(entry.deletedAt || ""),
+          sealed: encryptWithVaultKey(key, entry),
+        };
+      }),
+    };
+  } finally {
+    key.fill(0);
+  }
 }
 
-function encryptVaultForSave(masterPassword, payload) {
-  const vaultState = loadVaultFile();
-  if (vaultState.exists && !vaultState.corrupted) {
+function readSyncChoices(resolution, context) {
+  const pending = pendingSyncChoice;
+  pendingSyncChoice = null;
+  if (!pending || pending.token !== resolution?.conflictToken ||
+      pending.context !== context || pending.expiresAt <= Date.now() ||
+      !Array.isArray(resolution.choices) || resolution.choices.length !== pending.ids.size) return null;
+  const choices = new Map();
+  for (const entry of resolution.choices) {
+    if (!pending.ids.has(entry?.id) || !["local", "remote"].includes(entry?.side)) return null;
+    choices.set(entry.id, entry.side);
+  }
+  return choices.size === pending.ids.size ? choices : null;
+}
+
+function requestSyncChoices(conflicts, context, stale) {
+  const token = crypto.randomUUID();
+  pendingSyncChoice = {
+    token, context, ids: new Set(conflicts.map((item) => item.id)),
+    expiresAt: Date.now() + 10 * 60 * 1000,
+  };
+  return {
+    ok: false, needsChoice: true, conflictToken: token, conflicts, stale,
+    error: stale ? "同步内容已变更或选择已失效，请重新确认" : "本机和云端有不同版本，请逐条选择",
+  };
+}
+
+async function syncVault(candidateConfig, mode, resolution, uploadOptions) {
+  const password = getActiveMasterPasswordOrThrow();
+  const config = resolveSyncConfig(candidateConfig || {});
+  const validation = validateSyncConfig(config);
+  if (!validation.ok) return validation;
+  if (syncingSession === config.signal) return { ok: false, error: "同步正在进行，请稍后重试" };
+  syncingSession = config.signal;
+  try {
+    const state = loadVaultFile();
+    assertUnchanged(state);
+    config.base = openSyncIndex(config, state.data);
+    const remote = await readRemoteVault(config, password);
+    config.signal.throwIfAborted();
+    if (!remote.ok) return remote;
+    assertUnchanged();
+    const missing = remoteMissing(config, remote);
+    if (missing && !(mode === "upload" && uploadOptions?.confirmRecreate === true)) {
+      pendingSyncChoice = null;
+      return { ...missing, stale: resolution != null };
+    }
+    return await reconcileVault(config, mode, state.data, remote, resolution);
+  } finally {
+    if (syncingSession === config.signal) syncingSession = null;
+  }
+}
+
+async function reconcileVault(config, mode, original, remote, resolution) {
+  const download = mode === "download";
+  const same = remote.exists && (remote.knownVersion
+    ? !config.localPending
+    : stableJsonHash(original) === remote.fingerprint);
+  const needsMerge = remote.exists && !same && !remote.knownVersion;
+  const context = stableJsonHash([mode, syncTarget(config), vaultFingerprint, config.remoteFingerprint,
+    remote.fingerprint || "", remote.etag || "", Boolean(config.base)]);
+  const choices = readSyncChoices(resolution, context);
+  const stale = resolution != null && !choices;
+  const expired = { ok: false, stale: true, error: "同步版本已变化或选择已失效，请重新同步" };
+  if (stale && !needsMerge) return expired;
+  if (download && !remote.exists) return { ok: false, error: "云端还没有保险箱文件，请先上传" };
+  if (needsMerge && mode === "upload") {
+    return {
+      ok: false, needsMerge: true, remoteUpdatedAt: String(remote.payload.updatedAt || "").slice(0, 48),
+      error: "云端有尚未合并的内容，请先双向合并",
+    };
+  }
+
+  // Only use committed local data. A renderer snapshot can be out of date.
+  let payload = vaultCache;
+  let wrapped = original;
+  let localPending = !same;
+  if (needsMerge) {
+    const plan = planVaultSync(payload, remote.payload, config.base, stableJsonHash, choices || undefined);
+    if (plan.conflicts.length) return requestSyncChoices(plan.conflicts, context, stale);
+    if (stale) return expired;
+    payload = plan.payload;
+    localPending = plan.localPending || remote.wrapped.version !== original.version;
+    wrapped = encryptVaultForSave(getActiveMasterPasswordOrThrow(), payload);
+  }
+  const upload = !download && localPending;
+  if (upload && !remotePrecondition(remote)) {
+    return { ok: false, error: "服务器未提供强 ETag，无法安全覆盖云端文件。仍可下载或改用新路径。" };
+  }
+  // A download may retain unpublished local changes. Remember exactly what
+  // was read, not the merged result, or future unilateral edits look shared.
+  const body = upload ? encodeRemoteVault(wrapped) : null;
+  // Upgrade old whole-settings indexes on a verified no-op. A pending
+  // download must retain the actual remote index until its changes upload.
+  const keepBaseline = !upload && remote.knownVersion && (localPending || Array.isArray(config.base.settingFields));
+  const remoteFingerprint = upload ? stableJsonHash(wrapped) : remote.fingerprint;
+  const index = keepBaseline ? config.base : makeSyncIndex(upload || same ? payload : remote.payload, stableJsonHash);
+  const baseline = keepBaseline ? config.baseline : sealSyncIndex(config, wrapped, remoteFingerprint, index);
+  if (needsMerge) {
     try {
-      const current = decryptVault(masterPassword, vaultState.data, { dataKey: activeDataKey });
-      if (current.vaultKey) {
-        const dataKey = getSessionDataKey();
-        const shouldUseV3 = isDataKeyVault(vaultState.data) || Boolean(dataKey);
-        return encryptJson(masterPassword, payload, {
-          vaultKey: current.vaultKey,
-          dataKey: shouldUseV3 ? dataKey : "",
-          format: shouldUseV3 ? "v3" : "v2",
-        });
+      if (!createVaultBackup(download ? "before-webdav-download" : "before-webdav-sync").ok) throw new Error();
+      if (choices && [...choices.values()].includes("local")) {
+        saveBackupBytes("before-webdav-remote", JSON.stringify(remote.wrapped, null, 2));
       }
-    } catch (error) {
-      if (isDataKeyVault(vaultState.data)) {
-        throw error;
-      }
-      // If the current file cannot be opened, save with a fresh data key.
+    } catch {
+      return { ok: false, error: "自动备份失败，已取消同步" };
     }
   }
-  const dataKey = getSessionDataKey();
-  return encryptJson(masterPassword, payload, {
-    dataKey,
-    format: dataKey ? "v3" : "v2",
+  if (upload) {
+    if (!remote.exists) {
+      const ensured = await ensureWebdavDirectory(config);
+      if (!ensured.ok) return ensured;
+    }
+    config.signal.throwIfAborted();
+    assertUnchanged();
+    try {
+      const result = await writeRemoteVault(config, body, remoteFingerprint, remote);
+      if (!result.ok) return result;
+    } catch (error) {
+      config.signal.throwIfAborted();
+      return { ok: false, unverified: true, error: "未能确认上传结果，本机仍保留原版，请重新同步。" + error.message };
+    }
+    localPending = false;
+  }
+  config.signal.throwIfAborted();
+  try {
+    assertUnchanged();
+    if (needsMerge) saveVaultFile(wrapped);
+  } catch (error) {
+    if (!upload) throw error;
+    return { ok: false, remoteCommitted: true, error: "云端已更新，本机未能写入。请重新解锁并同步。" };
+  }
+  if (needsMerge) {
+    vaultCache = payload;
+    broadcastStatus({ exists: true, corrupted: false, data: wrapped });
+  }
+  const { lastSyncedAt, lastCheckedAt, statusWarning } = touchSyncStatus(config, {
+    remoteFingerprint, baseline, localPending,
   });
+  return { ok: true, ...vaultSnapshot(), merged: needsMerge, lastSyncedAt, lastCheckedAt, localPending, statusWarning };
 }
 
 function canUseBiometricUnlock() {
@@ -908,16 +1140,12 @@ function saveBiometricSecret(masterPassword) {
   const encrypted = safeStorage.encryptString(String(masterPassword ?? ""));
   const filePath = getBiometricFilePath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(
-    filePath,
-    JSON.stringify({
+  atomicWriteJson(filePath, {
       version: 1,
       platform: process.platform,
       secret: encrypted.toString("base64"),
       updatedAt: new Date().toISOString(),
-    }, null, 2),
-    "utf8",
-  );
+  });
   return { ok: true, status: biometricStatus() };
 }
 
@@ -943,16 +1171,12 @@ function writeRememberedDataKeyFile(dataKey) {
   const encrypted = safeStorage.encryptString(value);
   const filePath = getDataKeyFilePath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(
-    filePath,
-    JSON.stringify({
+  atomicWriteJson(filePath, {
       version: 1,
       platform: process.platform,
       secret: encrypted.toString("base64"),
       updatedAt: new Date().toISOString(),
-    }, null, 2),
-    "utf8",
-  );
+  });
   return { ok: true };
 }
 
@@ -973,10 +1197,9 @@ function loadDataKeyFile() {
   }
 }
 
-function dataKeyStatus() {
+function dataKeyStatus(vaultState = loadVaultFile()) {
   const state = loadDataKeyFile();
   const supported = safeStorage.isEncryptionAvailable();
-  const vaultState = loadVaultFile();
   return {
     supported,
     remembered: supported && state.exists && !state.corrupted,
@@ -992,7 +1215,29 @@ function getSessionDataKey(fallback = "") {
   return String(activeDataKey || fallback || "").trim();
 }
 
-function migrateVaultToDataKey(nextDataKey, previousDataKey = "") {
+// Update the OS-protected preference only after the new vault is flushed to
+// its temporary file. A failed preference write must never advance the vault.
+// If the final rename fails, restore the exact prior ciphertext.
+function prepareKeyPreference(value) {
+  const file = getDataKeyFilePath();
+  const before = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  if (value) {
+    const saved = writeRememberedDataKeyFile(value);
+    if (!saved.ok) throw new Error(saved.error);
+  } else if (before) {
+    deleteDataKeyFile();
+  } else return;
+  return () => {
+    try {
+      if (before) atomicWrite(file,before);
+      else deleteDataKeyFile();
+    } catch {
+      throw new Error("保险箱未替换，本机记住状态未能还原。请保留原数据钥匙并检查磁盘。");
+    }
+  };
+}
+
+function migrateVaultToDataKey(nextDataKey, previousDataKey, remember) {
   const dataKey = String(nextDataKey ?? "").trim();
   if (!dataKey) return { ok: false, error: "请输入数据钥匙" };
   if (!activeMasterPassword || !vaultCache) {
@@ -1000,9 +1245,7 @@ function migrateVaultToDataKey(nextDataKey, previousDataKey = "") {
   }
 
   const vaultState = loadVaultFile();
-  if (!vaultState.exists || vaultState.corrupted) {
-    return { ok: true, migrated: false };
-  }
+  assertUnchanged(vaultState);
 
   try {
     const decryptOptions = {
@@ -1020,9 +1263,9 @@ function migrateVaultToDataKey(nextDataKey, previousDataKey = "") {
       dataKey,
       vaultKey: decrypted.vaultKey || undefined,
     });
-    saveVaultFile(wrapped);
+    saveVaultFile(wrapped, vaultFingerprint, () => prepareKeyPreference(remember ? dataKey : ""));
     vaultCache = payload;
-    return { ok: true, migrated: true, vault: payload };
+    return { ok: true, migrated: true, ...vaultSnapshot() };
   } catch (error) {
     if (error?.code === "DATA_KEY_INVALID" || error?.code === "DATA_KEY_REQUIRED") {
       return { ok: false, error: "当前数据钥匙不正确，无法迁移保险箱" };
@@ -1031,9 +1274,10 @@ function migrateVaultToDataKey(nextDataKey, previousDataKey = "") {
   }
 }
 
-function migrateVaultOffDataKey(previousDataKey = "") {
+function migrateVaultOffDataKey(previousDataKey, forgetRemembered) {
   const vaultState = loadVaultFile();
-  if (!vaultState.exists || vaultState.corrupted || !isDataKeyVault(vaultState.data)) {
+  assertUnchanged(vaultState);
+  if (!isDataKeyVault(vaultState.data)) {
     return { ok: true, migrated: false };
   }
   if (!activeMasterPassword || !vaultCache) {
@@ -1057,9 +1301,9 @@ function migrateVaultOffDataKey(previousDataKey = "") {
       format: "v2",
       vaultKey: decrypted.vaultKey || undefined,
     });
-    saveVaultFile(wrapped);
+    saveVaultFile(wrapped, vaultFingerprint, forgetRemembered ? () => prepareKeyPreference("") : undefined);
     vaultCache = payload;
-    return { ok: true, migrated: true, vault: payload };
+    return { ok: true, migrated: true, ...vaultSnapshot() };
   } catch (error) {
     if (error?.code === "DATA_KEY_INVALID" || error?.code === "DATA_KEY_REQUIRED") {
       return { ok: false, error: "当前数据钥匙不可用，无法清除" };
@@ -1074,24 +1318,15 @@ function saveDataKeySecret(dataKey, options = {}) {
     return { ok: false, error: "请输入数据钥匙" };
   }
   const shouldRemember = Boolean(options.remember);
-  const supported = safeStorage.isEncryptionAvailable();
+  if (shouldRemember && !safeStorage.isEncryptionAvailable()) {
+    return { ok: false, error: "系统加密存储不可用，未更改数据钥匙" };
+  }
   const previousDataKey = activeDataKey;
-  const migration = migrateVaultToDataKey(value, previousDataKey);
+  const migration = migrateVaultToDataKey(value, previousDataKey, shouldRemember);
   if (!migration.ok) return migration;
   activeDataKey = value;
-  if (!shouldRemember) {
-    deleteDataKeyFile();
-    broadcastStatus();
-    return { ok: true, status: dataKeyStatus(), vault: migration.vault || null };
-  }
-  if (!supported) {
-    broadcastStatus();
-    return { ok: true, status: dataKeyStatus(), vault: migration.vault || null };
-  }
-  const persisted = writeRememberedDataKeyFile(value);
-  if (!persisted.ok) return persisted;
   broadcastStatus();
-  return { ok: true, status: dataKeyStatus(), vault: migration.vault || null };
+  return { ok: true, status: dataKeyStatus(), ...vaultSnapshot(migration.vault || null) };
 }
 
 function readRememberedDataKey() {
@@ -1103,7 +1338,6 @@ function readRememberedDataKey() {
   }
   try {
     const dataKey = safeStorage.decryptString(Buffer.from(state.data.secret, "base64"));
-    activeDataKey = dataKey;
     return { ok: true, dataKey };
   } catch {
     return { ok: false, error: "无法读取本机数据钥匙，请重新输入" };
@@ -1137,22 +1371,12 @@ function setRememberedDataKey(remember) {
 
 function clearDataKeySecret({ forgetRemembered = true } = {}) {
   const previousDataKey = activeDataKey;
-  const migration = migrateVaultOffDataKey(previousDataKey);
+  const migration = migrateVaultOffDataKey(previousDataKey, forgetRemembered);
   if (!migration.ok) return migration;
   activeDataKey = "";
-  if (forgetRemembered) deleteDataKeyFile();
+  if (forgetRemembered && !migration.migrated) deleteDataKeyFile();
   broadcastStatus();
-  return { ok: true, status: dataKeyStatus(), vault: migration.vault || null, migrated: Boolean(migration.migrated) };
-}
-
-function loadRememberedDataKeyIntoSession() {
-  const state = loadDataKeyFile();
-  if (!state.exists || state.corrupted || !safeStorage.isEncryptionAvailable()) return;
-  try {
-    activeDataKey = safeStorage.decryptString(Buffer.from(state.data.secret, "base64"));
-  } catch {
-    activeDataKey = "";
-  }
+  return { ok: true, status: dataKeyStatus(), ...vaultSnapshot(migration.vault || null), migrated: Boolean(migration.migrated) };
 }
 
 function readBiometricSecret() {
@@ -1227,7 +1451,7 @@ function recoveryStatus() {
 function saveRecoveryFile(content) {
   const filePath = getRecoveryFilePath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(content, null, 2), "utf8");
+  atomicWriteJson(filePath, content);
 }
 
 function deleteRecoveryFile() {
@@ -1240,16 +1464,18 @@ function getBackupDirPath() {
   return path.join(app.getPath("userData"), "backups");
 }
 
-function trimBackups() {
+function trimBackups(latest) {
   const backupDir = getBackupDirPath();
   if (!fs.existsSync(backupDir)) return;
   const files = fs
     .readdirSync(backupDir)
+    .filter((name) => /^vault-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[\da-z-]+\.json$/i.test(name))
     .map((name) => {
       const fullPath = path.join(backupDir, name);
-      const stat = fs.statSync(fullPath);
-      return { fullPath, mtimeMs: stat.mtimeMs };
+      const stat = fs.lstatSync(fullPath);
+      return stat.isFile() ? { fullPath, mtimeMs: fullPath === latest ? Infinity : stat.mtimeMs } : null;
     })
+    .filter(Boolean)
     .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
   files.slice(BACKUP_LIMIT).forEach((file) => {
@@ -1267,13 +1493,17 @@ function createVaultBackup(reason = "manual") {
     return { ok: false, error: "当前没有可备份的保险箱" };
   }
 
+  return saveBackupBytes(reason, fs.readFileSync(filePath));
+}
+
+function saveBackupBytes(reason, contents) {
   const backupDir = getBackupDirPath();
   fs.mkdirSync(backupDir, { recursive: true });
   const safeReason = String(reason ?? "backup").replace(/[^a-zA-Z0-9-]+/g, "-").slice(0, 24) || "backup";
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const backupPath = path.join(backupDir, `vault-${stamp}-${safeReason}.json`);
-  fs.copyFileSync(filePath, backupPath);
-  trimBackups();
+  const backupPath = path.join(backupDir, `vault-${stamp}-${safeReason}-${crypto.randomUUID().slice(0, 8)}.json`);
+  atomicWrite(backupPath, contents);
+  trimBackups(backupPath);
   return { ok: true, filePath: backupPath };
 }
 
@@ -1306,49 +1536,6 @@ function compareVersions(currentVersion, nextVersion) {
   return 0;
 }
 
-function selectReleaseAsset(release) {
-  const assets = Array.isArray(release?.assets) ? release.assets : [];
-  const platform = process.platform;
-  const arch = process.arch;
-  if (platform === "darwin") {
-    const dmgAssets = assets.filter((asset) => /\.dmg$/i.test(asset?.name || ""));
-    return (
-      dmgAssets.find((asset) => arch === "arm64" && /arm64/i.test(asset.name || "")) ||
-      dmgAssets[0] ||
-      assets.find((asset) => /\.zip$/i.test(asset?.name || ""))
-    );
-  }
-  if (platform === "win32") {
-    const exeAssets = assets.filter((asset) => /\.exe$/i.test(asset?.name || ""));
-    return (
-      exeAssets.find((asset) => /[-_]Setup\.exe$/i.test(asset.name || "")) ||
-      exeAssets.find((asset) => /[-_]installer\.exe$/i.test(asset.name || "")) ||
-      exeAssets[0] ||
-      null
-    );
-  }
-  return null;
-}
-
-async function fetchLatestRelease() {
-  const response = await fetch(GITHUB_RELEASES_URL, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "Coco-Dense-Updater",
-    },
-  });
-  if (!response.ok) {
-    return { ok: false, error: `检查更新失败：${response.status}` };
-  }
-  const releases = await response.json();
-  const release = Array.isArray(releases)
-    ? releases.find((item) => !item.draft && !item.prerelease &&
-        !String(item.tag_name || "").startsWith("android-v") && selectReleaseAsset(item))
-    : null;
-  if (!release) return { ok: false, error: "暂无此平台的安装包" };
-  return { ok: true, release };
-}
-
 function normalizeReleaseInfo(release) {
   const currentVersion = app.getVersion();
   const latestVersion = String(release?.tag_name || release?.name || "").replace(/^v/i, "");
@@ -1358,159 +1545,16 @@ function normalizeReleaseInfo(release) {
     latestVersion,
     updateAvailable: compareVersions(currentVersion, latestVersion) > 0,
     releaseName: release?.name || release?.tag_name || "",
-    releaseUrl: release?.html_url || "https://github.com/is-coco/Coco_Dense/releases",
+    releaseUrl: RELEASES + "/tag/" + encodeURIComponent(release.tag_name),
     notes: release?.body || "",
     assetName: asset?.name || "",
     assetUrl: asset?.browser_download_url || "",
     assetSize: Number(asset?.size) || 0,
+    digest: asset?.digest || "",
     platform: process.platform,
     arch: process.arch,
   };
 }
-
-function safeDownloadName(name) {
-  return String(name || "Coco-Dense-update")
-    .replace(/[\\/:*?"<>|]+/g, "-")
-    .replace(/\s+/g, ".")
-    .slice(0, 160);
-}
-
-async function downloadReleaseAsset(assetUrl, assetName, assetSize = 0, onProgress = () => {}) {
-  const parsed = new URL(String(assetUrl || ""));
-  if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") {
-    return { ok: false, error: "更新地址无效" };
-  }
-
-  const filePath = path.join(app.getPath("downloads"), safeDownloadName(assetName));
-  const totalBytes = Number(assetSize) || 0;
-  const downloadUrls = [parsed.href];
-  for (const mirror of GITHUB_DOWNLOAD_MIRRORS) {
-    downloadUrls.push(mirror + parsed.href);
-  }
-
-  let lastError = null;
-  downloadCancelledByUser = false;
-  currentDownloadFilePath = filePath;
-  for (let attempt = 0; attempt < downloadUrls.length; attempt++) {
-    const url = downloadUrls[attempt];
-    const isMirror = attempt > 0;
-    try {
-      onProgress({
-        stage: "connecting",
-        downloadedBytes: 0,
-        totalBytes,
-        source: isMirror ? "镜像加速" : "GitHub 直连",
-      });
-
-      const controller = new AbortController();
-      currentDownloadController = controller;
-      const timeoutMs = isMirror ? 120000 : 20000;
-      const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-      let response;
-      try {
-        response = await fetch(url, {
-          headers: { "User-Agent": "Coco-Dense-Updater" },
-          signal: controller.signal,
-          redirect: "follow",
-        });
-      } catch (fetchErr) {
-        clearTimeout(timeout);
-        if (fetchErr?.name === "AbortError") {
-          if (downloadCancelledByUser) {
-            currentDownloadController = null;
-            currentDownloadFilePath = null;
-            return { ok: false, error: "下载已取消", cancelled: true };
-          }
-          lastError = new Error(isMirror ? "镜像下载超时" : "直连超时，尝试镜像加速");
-          continue;
-        }
-        throw fetchErr;
-      }
-      clearTimeout(timeout);
-
-      if (!response.ok || !response.body) {
-        lastError = new Error(`下载失败: ${response.status}`);
-        if (!isMirror) continue;
-        return { ok: false, error: lastError.message };
-      }
-
-      let downloadedBytes = 0;
-      let lastProgressAt = 0;
-      const startedAt = Date.now();
-      let abortedBySpeed = false;
-
-      const progressStream = new Transform({
-        transform(chunk, _encoding, callback) {
-          downloadedBytes += chunk.length;
-          const now = Date.now();
-          if (now - lastProgressAt > 120 || (totalBytes && downloadedBytes >= totalBytes)) {
-            lastProgressAt = now;
-            const elapsed = now - startedAt;
-            const speed = elapsed > 0 ? (downloadedBytes / elapsed) * 1000 : 0;
-            if (!isMirror && attempt === 0 && elapsed > 10000 && speed < 50000) {
-              abortedBySpeed = true;
-              controller.abort();
-              callback(new Error("SPEED_TOO_SLOW"));
-              return;
-            }
-            onProgress({
-              stage: "downloading",
-              downloadedBytes,
-              totalBytes,
-              elapsedMs: elapsed,
-              source: isMirror ? "镜像加速" : "GitHub 直连",
-            });
-          }
-          callback(null, chunk);
-        },
-      });
-
-      try {
-        await pipeline(Readable.fromWeb(response.body), progressStream, fs.createWriteStream(filePath));
-      } catch (pipeErr) {
-        if (downloadCancelledByUser) {
-          currentDownloadController = null;
-          currentDownloadFilePath = null;
-          return { ok: false, error: "下载已取消", cancelled: true };
-        }
-        if (pipeErr?.message === "SPEED_TOO_SLOW" || abortedBySpeed) {
-          lastError = new Error("直连速度过慢，正在切换镜像加速");
-          continue;
-        }
-        throw pipeErr;
-      }
-
-      onProgress({
-        stage: "downloaded",
-        downloadedBytes,
-        totalBytes: downloadedBytes,
-        elapsedMs: Date.now() - startedAt,
-        filePath,
-        source: isMirror ? "镜像加速" : "GitHub 直连",
-      });
-      lastDownloadedFilePath = filePath;
-      currentDownloadController = null;
-      currentDownloadFilePath = null;
-      return { ok: true, filePath, source: isMirror ? "mirror" : "direct" };
-    } catch (err) {
-      if (downloadCancelledByUser) {
-        currentDownloadController = null;
-        currentDownloadFilePath = null;
-        return { ok: false, error: "下载已取消", cancelled: true };
-      }
-      lastError = err;
-      if (!isMirror) continue;
-      currentDownloadController = null;
-      currentDownloadFilePath = null;
-      return { ok: false, error: err?.message || "下载失败" };
-    }
-  }
-  currentDownloadController = null;
-  currentDownloadFilePath = null;
-  return { ok: false, error: lastError?.message || "下载失败" };
-}
-
 
 function resetUnlockFailures() {
   unlockFailures = 0;
@@ -1527,6 +1571,8 @@ function consumeUnlockFailure() {
 
 function unlockVaultWithPassword(masterPassword, options = {}) {
   const { createIfMissing = false, fromBiometric = false, dataKey = "" } = options;
+  if (!String(masterPassword ?? "").trim()) return { ok: false, error: "主密码不能为空" };
+  const suppliedDataKey = String(dataKey ?? "").trim();
   const vaultState = loadVaultFile();
   if (vaultState.corrupted) {
     return { ok: false, error: "保险箱文件已损坏，请先导入备份或修复文件" };
@@ -1539,47 +1585,40 @@ function unlockVaultWithPassword(masterPassword, options = {}) {
     if (!createIfMissing) {
       return { ok: false, error: "本地还没有可解锁的保险箱" };
     }
-    if (String(dataKey ?? "").trim()) {
-      activeDataKey = String(dataKey ?? "").trim();
-    }
     const payload = defaultVault();
     const wrapped = encryptJson(masterPassword, payload, {
-      dataKey: activeDataKey,
-      format: activeDataKey ? "v3" : "v2",
+      dataKey: suppliedDataKey,
     });
-    saveVaultFile(wrapped);
+    replaceVaultAndPauseSync(wrapped);
+    activeDataKey = suppliedDataKey;
+    justCreatedVault = true;
     deleteRecoveryFile();
     deleteBiometricFile();
     vaultCache = payload;
     activeMasterPassword = String(masterPassword ?? "");
     resetUnlockFailures();
     broadcastStatus();
-    return { ok: true, needsSetup: true, vault: vaultCache };
+    return { ok: true, needsSetup: true, ...vaultSnapshot() };
   }
 
   try {
-    if (String(dataKey ?? "").trim()) {
-      activeDataKey = String(dataKey ?? "").trim();
-    } else if (isDataKeyVault(vaultState.data)) {
-      loadRememberedDataKeyIntoSession();
-    }
-    const decrypted = decryptVault(masterPassword, vaultState.data, { dataKey: activeDataKey });
+    const requestedKey = suppliedDataKey ||
+      (isDataKeyVault(vaultState.data) ? readRememberedDataKey().dataKey || "" : "");
+    const decrypted = decryptVault(masterPassword, vaultState.data, { dataKey: requestedKey });
     const payload = decrypted.payload;
-    if (decrypted.legacy) {
-      createVaultBackup("before-v2-migration");
+    if (decrypted.legacy || (requestedKey && !decrypted.dataKeyVault)) {
+      const backup = createVaultBackup(decrypted.legacy ? "before-v2-migration" : "before-data-key-migration");
+      if (!backup.ok) return { ok: false, error: "备份失败，已取消迁移" };
       saveVaultFile(encryptJson(masterPassword, payload, {
-        dataKey: activeDataKey,
+        dataKey: requestedKey,
         vaultKey: decrypted.vaultKey || undefined,
-        format: activeDataKey ? "v3" : "v2",
-      }));
-    } else if (activeDataKey && !decrypted.dataKeyVault) {
-      createVaultBackup("before-data-key-migration");
-      saveVaultFile(encryptJson(masterPassword, payload, {
-        dataKey: activeDataKey,
-        vaultKey: decrypted.vaultKey || undefined,
-        format: "v3",
-      }));
+      }), vaultState.fingerprint);
+    } else {
+      vaultFingerprint = vaultState.fingerprint;
+      invalidateVaultTasks();
     }
+    justCreatedVault = false;
+    activeDataKey = requestedKey;
     vaultCache = payload;
     activeMasterPassword = String(masterPassword ?? "");
     resetUnlockFailures();
@@ -1587,7 +1626,7 @@ function unlockVaultWithPassword(masterPassword, options = {}) {
       saveBiometricSecret(masterPassword);
     }
     broadcastStatus();
-    return { ok: true, needsSetup: false, vault: payload };
+    return { ok: true, needsSetup: false, ...vaultSnapshot() };
   } catch (error) {
     if (error?.code === "DATA_KEY_REQUIRED") {
       if (fromBiometric) {
@@ -1600,6 +1639,7 @@ function unlockVaultWithPassword(masterPassword, options = {}) {
       return { ok: false, needsDataKey: true, error: "当前保险箱需要数据钥匙，但本机还没有记住" };
     }
     if (error?.code === "DATA_KEY_INVALID") {
+      consumeUnlockFailure();
       if (fromBiometric) {
         return {
           ok: false,
@@ -1609,6 +1649,8 @@ function unlockVaultWithPassword(masterPassword, options = {}) {
       }
       return { ok: false, needsDataKey: true, error: "本机记住的数据钥匙不正确，无法打开当前保险箱" };
     }
+    if (error?.code === "CORRUPT_ENTRIES") return { ok: false, error: error.message };
+    if (error?.syscall) return { ok: false, error: "无法备份或写入保险箱，请检查磁盘空间和权限" };
     consumeUnlockFailure();
     if (unlockLockedUntil && Date.now() < unlockLockedUntil) {
       const remaining = Math.max(1, Math.ceil((unlockLockedUntil - Date.now()) / 1000));
@@ -1618,14 +1660,13 @@ function unlockVaultWithPassword(masterPassword, options = {}) {
   }
 }
 
-function broadcastStatus() {
-  const vaultState = loadVaultFile();
+function broadcastStatus(vaultState = loadVaultFile()) {
   const status = {
     hasVault: vaultState.exists,
     corrupted: vaultState.corrupted,
     lockedUntil: unlockLockedUntil,
     biometric: biometricStatus(),
-    dataKey: dataKeyStatus(),
+    dataKey: dataKeyStatus(vaultState),
   };
 
   if (loginWindow && !loginWindow.isDestroyed()) {
@@ -1637,26 +1678,22 @@ function broadcastStatus() {
   return status;
 }
 
-function broadcastVaultUpdated(payload) {
-  if (!payload || !vaultWindow || vaultWindow.isDestroyed()) return;
-  vaultWindow.webContents.send("app:vaultUpdated", {
-    vault: payload,
-  });
-}
-
 function createBaseWindow(options) {
-  return new BrowserWindow({
-    title: "Coco Dense",
+  const win = new BrowserWindow({
+    title: APP_NAME,
     icon: getAppIconPath(),
     ...platformConfig.browserWindow,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
     ...options,
   });
+  win.webContents.on("will-navigate", (event) => event.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  return win;
 }
 
 function revealWindow(targetWindow) {
@@ -1707,9 +1744,20 @@ function bindMacCloseToHide(targetWindow, getPeerWindow) {
   });
 }
 
+function deferExitForEditor(event) {
+  if (!editorOpen || !isVaultUnlocked() || !vaultWindow || vaultWindow.isDestroyed() ||
+      vaultWindow.webContents.isCrashed?.() || isQuitting) return false;
+  event.preventDefault();
+  revealWindow(vaultWindow);
+  exitRequest ||= crypto.randomUUID();
+  vaultWindow.webContents.send("app:requestClose", exitRequest);
+  return true;
+}
+
 function bindDesktopCloseToQuit(targetWindow, getPeerWindow) {
-  targetWindow.on("close", () => {
+  targetWindow.on("close", event => {
     if (isMac || isQuitting) return;
+    if (deferExitForEditor(event)) return;
 
     isQuitting = true;
     const peerWindow = typeof getPeerWindow === "function" ? getPeerWindow() : null;
@@ -1725,7 +1773,7 @@ function configureApplicationMenu() {
     return;
   }
 
-  const appName = app.name || "Coco Dense";
+  const appName = APP_NAME;
   const template = [
     {
       label: appName,
@@ -1781,7 +1829,72 @@ function configureApplicationMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function clearSession() {
+  editorOpen = false;
+  exitRequest = "";
+  invalidateVaultTasks();
+  vaultCache = null;
+  activeMasterPassword = "";
+  activeDataKey = "";
+  vaultFingerprint = "";
+  justCreatedVault = false;
+  clipboardOwner.clear();
+}
+
+function lockVault({ silent = false } = {}) {
+  clearSession();
+  for (const win of [vaultWindow, loginWindow]) {
+    if (win && !win.isDestroyed()) win.webContents.send("app:clearAuth");
+  }
+  if (vaultWindow && !vaultWindow.isDestroyed()) vaultWindow.hide();
+  if (!silent) revealWindow(loginWindow);
+  broadcastStatus();
+}
+
+function readImport(masterPassword, wrapped, dataKey) {
+  const nextKey = String(dataKey ?? "").trim() ||
+    (isDataKeyVault(wrapped) ? readRememberedDataKey().dataKey || "" : "");
+  const decrypted = decryptVault(masterPassword, wrapped, { dataKey: nextKey });
+  return { nextKey, decrypted };
+}
+
+function importVault(masterPassword, wrapped, dataKey = "", expected = vaultFingerprint || currentVaultFingerprint()) {
+  if (!String(masterPassword ?? "").trim()) return { ok: false, error: "请先输入主密码" };
+  const { nextKey, decrypted } = readImport(masterPassword, wrapped, dataKey);
+  const payload = decrypted.payload;
+  if (currentVaultFingerprint() !== expected) {
+    throw makeUnlockError("导入前本地文件发生变更，请重新核对后再试", "VAULT_CHANGED");
+  }
+  let backupPath = "";
+  if (fs.existsSync(getVaultFilePath())) {
+    const backup = createVaultBackup("before-import");
+    if (!backup.ok) return { ok: false, error: "自动备份失败，已取消导入" };
+    backupPath = backup.filePath;
+  }
+  const converted = decrypted.legacy || (nextKey && !decrypted.dataKeyVault);
+  const next = converted ? encryptJson(masterPassword, payload, { dataKey: nextKey }) : wrapped;
+  const syncPaused = replaceVaultAndPauseSync(next, expected);
+  activeDataKey = nextKey;
+  justCreatedVault = false;
+  vaultCache = payload;
+  activeMasterPassword = String(masterPassword);
+  resetUnlockFailures();
+  deleteRecoveryFile();
+  if (loadDataKeyFile().exists && nextKey !== readRememberedDataKey().dataKey) deleteDataKeyFile();
+  if (biometricStatus().configured) saveBiometricSecret(masterPassword);
+  broadcastStatus();
+  return { ok: true, ...vaultSnapshot(), backupPath, syncPaused };
+}
+
 function wireWindowControls() {
+  const isVaultSender = (event) => vaultWindow && !vaultWindow.isDestroyed() &&
+    event.sender === vaultWindow.webContents && event.senderFrame === event.sender.mainFrame;
+  const requireSession = (name, handler) => {
+    ipcMain.handle(name, (event, ...args) => {
+      if (!isVaultUnlocked() || !isVaultSender(event)) return { ok: false, error: "请先解锁保险箱" };
+      return handler(event, ...args);
+    });
+  };
   ipcMain.handle("window:minimize", (event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize();
   });
@@ -1799,6 +1912,16 @@ function wireWindowControls() {
   ipcMain.handle("window:close", (event) => {
     BrowserWindow.fromWebContents(event.sender)?.close();
   });
+  requireSession("window:setEditorOpen", (_event, open) => {
+    editorOpen = open === true;
+    exitRequest = "";
+  });
+  requireSession("window:confirmExit", (_event, id) => {
+    if (!exitRequest || exitRequest !== id || !editorOpen) return;
+    editorOpen = false;
+    exitRequest = "";
+    app.quit();
+  });
 
   ipcMain.handle("window:showVault", () => {
     if (!isVaultUnlocked()) {
@@ -1815,14 +1938,11 @@ function wireWindowControls() {
 
     if (vaultWindow && !vaultWindow.isDestroyed()) {
       vaultWindow.webContents.send("app:showVault", {
-        vault: vaultCache,
+        ...vaultSnapshot(), needsSetup: justCreatedVault,
+        ...(restoreReceipt ? { restored:restoreReceipt } : {}),
       });
-      vaultWindow.webContents.send("app:status", {
-        hasVault: loadVaultFile().exists,
-        corrupted: loadVaultFile().corrupted,
-        lockedUntil: unlockLockedUntil,
-        dataKey: dataKeyStatus(),
-      });
+      restoreReceipt = null;
+      broadcastStatus();
     }
 
     if (loginWindow && !loginWindow.isDestroyed()) {
@@ -1834,31 +1954,19 @@ function wireWindowControls() {
     return { ok: true };
   });
 
-  ipcMain.handle("window:lockVault", (_event, options = {}) => {
-    vaultCache = null;
-    activeMasterPassword = "";
-    activeDataKey = "";
-
-    if (loginWindow && !loginWindow.isDestroyed()) {
-      loginWindow.webContents.send("app:clearAuth");
-    }
-    if (vaultWindow && !vaultWindow.isDestroyed()) {
-      vaultWindow.webContents.send("app:clearAuth");
-    }
-
-    if (vaultWindow && !vaultWindow.isDestroyed()) {
-      vaultWindow.hide();
-    }
-
-    // Only show login window if not silent (e.g., manual lock or user action)
-    if (!options.silent) {
-      if (loginWindow && !loginWindow.isDestroyed()) {
-        loginWindow.show();
-        loginWindow.focus();
+  ipcMain.handle("window:lockVault", (_event, options = {}) => lockVault(options));
+  ipcMain.handle("clipboard:copy", (event, text, id) => {
+    if (!isVaultUnlocked() || !isVaultSender(event)) return false;
+    const sender = event.sender;
+    return clipboardOwner.copy(String(text ?? ""), vaultCache.settings?.clipboardClearSeconds, cleared => {
+      if (id && isVaultUnlocked() && vaultWindow && !vaultWindow.isDestroyed() && vaultWindow.webContents === sender) {
+        sender.send("clipboard:status", {id,cleared});
       }
-    }
-
-    broadcastStatus();
+    }, id);
+  });
+  ipcMain.handle("clipboard:clear", (event, id) => {
+    if (!isVaultUnlocked() || !isVaultSender(event)) return false;
+    return clipboardOwner.clearCopy(id);
   });
 
   ipcMain.handle("vault:getStatus", () => {
@@ -1868,7 +1976,7 @@ function wireWindowControls() {
       corrupted: vault.corrupted,
       lockedUntil: unlockLockedUntil,
       biometric: biometricStatus(),
-      dataKey: dataKeyStatus(),
+      dataKey: dataKeyStatus(vault),
     };
   });
 
@@ -1890,23 +1998,26 @@ function wireWindowControls() {
       return { ok: false, error: error?.message || "检查更新失败" };
     }
   });
-  ipcMain.handle("update:installDownloaded", async (_event, filePath) => {
+  ipcMain.handle("update:installDownloaded", async (_event, requestedPath) => {
     try {
-      if (!filePath || !fs.existsSync(filePath)) {
-        return { ok: false, error: "file not found" };
-      }
-      const normalizedPath = path.resolve(String(filePath));
-      if (!lastDownloadedFilePath || normalizedPath !== path.resolve(lastDownloadedFilePath)) {
+      const download = lastDownload;
+      if (!download || !requestedPath || path.resolve(String(requestedPath)) !== path.resolve(download.filePath)) {
         return { ok: false, error: "只能安装当前应用刚下载的更新文件" };
       }
-      const isNsis = /[-_]Setup\.exe$/i.test(filePath);
-      if (isNsis) {
-        isQuitting = true;
-        const child = require("child_process").spawn(filePath, ["/SILENT"], { detached: true, stdio: "ignore" });
+      const { filePath } = download;
+      if (!await verifyFile(download)) {
+        return { ok: false, error: "安装包已被修改，请重新下载" };
+      }
+      if (/[-_.]Setup\.exe$/i.test(filePath)) {
+        const child = require("node:child_process").spawn(filePath, ["/SILENT"], { detached: true, stdio: "ignore" });
+        await new Promise((resolve, reject) => {
+          child.once("error", reject);
+          child.once("spawn", resolve);
+        });
         child.unref();
-        setTimeout(() => {
-          app.exit(0);
-        }, 800);
+        clearSession();
+        isQuitting = true;
+        setTimeout(() => app.exit(0), 800);
         return { ok: true };
       }
       const openError = await shell.openPath(filePath);
@@ -1920,85 +2031,65 @@ function wireWindowControls() {
     }
   });
 
-ipcMain.handle("update:cancelDownload", () => {
-    try {
-      downloadCancelledByUser = true;
-      if (currentDownloadController) {
-        currentDownloadController.abort();
-        currentDownloadController = null;
-      }
-      const filePath = currentDownloadFilePath;
-      currentDownloadFilePath = null;
-      if (filePath && fs.existsSync(filePath)) {
-        try { fs.unlinkSync(filePath); } catch { /* ignore */ }
-      }
-      return { ok: true };
-    } catch {
-      return { ok: false, error: "取消下载失败" };
-    }
+  ipcMain.handle("update:cancelDownload", () => {
+    currentDownloadController?.abort();
+    return { ok: true };
   });
 
   ipcMain.handle("update:download", async (event) => {
-    const sendDownloadProgress = (progress) => {
-      event.sender.send("update:downloadProgress", progress);
+    if (currentDownloadController) return { ok: false, error: "已有下载正在进行" };
+    const controller = new AbortController();
+    currentDownloadController = controller;
+    const report = (progress) => {
+      if (!event.sender.isDestroyed()) event.sender.send("update:downloadProgress", progress);
     };
     try {
-      sendDownloadProgress({ stage: "checking", downloadedBytes: 0, totalBytes: 0 });
-      const latest = await fetchLatestRelease();
+      report({ stage: "checking", downloadedBytes: 0, totalBytes: 0 });
+      const latest = await fetchLatestRelease(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
       if (!latest.ok) return latest;
       const info = normalizeReleaseInfo(latest.release);
-      if (!info.updateAvailable) {
-        return { ok: false, ...info, error: "当前已经是最新版本" };
-      }
-      if (!info.assetUrl) {
-        return { ok: false, ...info, error: "没有找到适合当前系统的安装包" };
-      }
-      const downloaded = await downloadReleaseAsset(
-        info.assetUrl,
-        info.assetName,
-        info.assetSize,
-        sendDownloadProgress,
-      );
-      if (!downloaded.ok) return { ...downloaded, ...info };
-      sendDownloadProgress({
-        stage: "done",
-        downloadedBytes: info.assetSize,
-        totalBytes: info.assetSize,
-        filePath: downloaded.filePath,
-      });
-      return { ok: true, ...info, filePath: downloaded.filePath, opened: false };
+      if (!info.updateAvailable) return { ok: false, ...info, error: "当前已经是最新版本" };
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]);
+      lastDownload = await downloadReleaseAsset(info, app.getPath("downloads"), signal, report);
+      report({ stage: "done", downloadedBytes: info.assetSize, totalBytes: info.assetSize, filePath: lastDownload.filePath });
+      return { ok: true, ...info, filePath: lastDownload.filePath, opened: false };
     } catch (error) {
-      sendDownloadProgress({ stage: "error", error: error?.message || "下载更新失败" });
-      return { ok: false, error: error?.message || "下载更新失败" };
+      if (controller.signal.aborted) return { ok: false, cancelled: true, error: "下载已取消" };
+      report({ stage: "error", error: error.message });
+      return { ok: false, error: error.message || "下载更新失败" };
+    } finally {
+      currentDownloadController = null;
     }
   });
   ipcMain.handle("vault:generateDataKey", () => {
     const dataKey = generateDataKeySecret();
     return { ok: true, dataKey, status: dataKeyStatus() };
   });
-  ipcMain.handle("vault:saveDataKey", (_event, dataKey, remember) => {
+  requireSession("vault:saveDataKey", (_event, dataKey, remember) => {
     try {
+      getActiveMasterPasswordOrThrow();
       return saveDataKeySecret(dataKey, { remember: Boolean(remember) });
     } catch (error) {
       return { ok: false, error: error?.message || "保存数据钥匙失败" };
     }
   });
-  ipcMain.handle("vault:setDataKeyRemembered", (_event, remember) => {
+  requireSession("vault:setDataKeyRemembered", (_event, remember) => {
     try {
       return setRememberedDataKey(remember);
     } catch (error) {
       return { ok: false, error: error?.message || "更新本机记住状态失败" };
     }
   });
-  ipcMain.handle("vault:clearDataKey", () => {
+  requireSession("vault:clearDataKey", () => {
     try {
       return clearDataKeySecret();
     } catch {
       return { ok: false, error: "清除数据钥匙失败" };
     }
   });
-  ipcMain.handle("vault:readDataKey", () => {
+  requireSession("vault:readDataKey", () => {
     try {
+      getActiveMasterPasswordOrThrow();
       return readRememberedDataKey();
     } catch (error) {
       return { ok: false, error: error?.message || "读取数据钥匙失败" };
@@ -2008,20 +2099,18 @@ ipcMain.handle("update:cancelDownload", () => {
     const config = loadSyncConfig();
     return { ok: true, config };
   });
-  ipcMain.handle("sync:saveConfig", (_event, config) => {
+  requireSession("sync:saveConfig", (_event, config) => {
     try {
       return saveSyncConfig(config || {});
     } catch (error) {
       return { ok: false, error: error?.message || "保存同步配置失败" };
     }
   });
-  ipcMain.handle("sync:testConfig", async (_event, candidateConfig) => {
+  requireSession("sync:testConfig", async (_event, candidateConfig) => {
     try {
-      const config = resolveSyncConfig(candidateConfig || {});
+      const config = resolveSyncConfig(candidateConfig || {}, { testOnly: true });
       const validation = validateSyncConfig(config);
       if (!validation.ok) return validation;
-      const ensured = await ensureWebdavDirectory(config);
-      if (!ensured.ok) return ensured;
       const response = await webdavRequest(config, "PROPFIND", config.remotePath, {
         headers: { Depth: "0", "Content-Type": "application/xml; charset=utf-8" },
         body: `<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><displayname/></prop></propfind>`,
@@ -2029,26 +2118,34 @@ ipcMain.handle("update:cancelDownload", () => {
       if (![200, 207, 404].includes(response.status)) {
         return { ok: false, error: webdavStatusError(response.status, "连接失败") };
       }
-      return { ok: true };
+      return { ok: true, remoteExists: response.status !== 404 };
     } catch (error) {
       return { ok: false, error: error?.message || "测试连接失败" };
     }
   });
-  ipcMain.handle("sync:peek", async (_event, masterPassword, candidateConfig) => {
+  requireSession("sync:peek", async (_event, masterPassword, candidateConfig) => {
     try {
-      const resolvedMasterPassword = String(masterPassword ?? "").trim() || getActiveMasterPasswordOrThrow();
+      const resolvedMasterPassword = getActiveMasterPasswordOrThrow();
       const config = resolveSyncConfig(candidateConfig || {});
       const validation = validateSyncConfig(config);
       if (!validation.ok) return validation;
+      const state = loadVaultFile();
+      assertUnchanged(state);
+      config.base = openSyncIndex(config, state.data);
       const remoteResult = await readRemoteVault(config, resolvedMasterPassword);
       if (!remoteResult.ok) return remoteResult;
-      const lastCheckedAt = touchSyncLastCheckedAt(config);
+      config.signal.throwIfAborted();
+      assertUnchanged();
+      const missing = remoteMissing(config, remoteResult);
+      if (missing) return missing;
+      const { lastCheckedAt } = touchSyncStatus(config);
       return {
         ok: true,
         exists: remoteResult.exists,
+        remoteChanged: remoteResult.exists && !remoteResult.knownVersion && stableJsonHash(state.data) !== remoteResult.fingerprint,
+        localPending: config.localPending,
         lastCheckedAt,
-        updatedAt: remoteResult.payload?.updatedAt || "",
-        payload: remoteResult.payload || null,
+        updatedAt: String(remoteResult.payload?.updatedAt || "").slice(0, 48),
       };
     } catch (error) {
       if (error?.code === "VAULT_LOCKED") {
@@ -2057,149 +2154,46 @@ ipcMain.handle("update:cancelDownload", () => {
       return { ok: false, error: error?.message || "检查云端更新失败" };
     }
   });
-  ipcMain.handle("sync:upload", async (_event, masterPassword, payload, candidateConfig, options = {}) => {
+  requireSession("sync:upload", async (_event, _masterPassword, _payload, candidateConfig, options) => {
     try {
-      const resolvedMasterPassword = String(masterPassword ?? "").trim() || getActiveMasterPasswordOrThrow();
-      const config = resolveSyncConfig(candidateConfig || {});
-      const validation = validateSyncConfig(config);
-      if (!validation.ok) return validation;
-      const ensured = await ensureWebdavDirectory(config);
-      if (!ensured.ok) return ensured;
-
-      const localPayload = payload || vaultCache || defaultVault();
-      if (!options?.force) {
-        const remoteResult = await readRemoteVault(config, resolvedMasterPassword);
-        if (!remoteResult.ok) return remoteResult;
-        if (
-          remoteResult.exists &&
-          payloadHasMeaningfulData(remoteResult.payload) &&
-          !payloadHasMeaningfulData(localPayload)
-        ) {
-          return {
-            ok: false,
-            needsMerge: true,
-            error: "云端已有数据，本地当前为空，请先下载或双向合并",
-            remoteUpdatedAt: remoteResult.payload?.updatedAt || "",
-          };
-        }
-        if (
-          remoteResult.exists &&
-          payloadUpdatedTime(remoteResult.payload) > payloadUpdatedTime(localPayload)
-        ) {
-          return {
-            ok: false,
-            needsMerge: true,
-            error: "云端有更新，请先双向合并",
-            remoteUpdatedAt: remoteResult.payload?.updatedAt || "",
-          };
-        }
-      }
-
-      const wrapped = encryptVaultForSave(resolvedMasterPassword, localPayload);
-      const uploadResult = await writeRemoteVault(config, wrapped);
-      if (!uploadResult.ok) return uploadResult;
-      applySyncedVault(resolvedMasterPassword, localPayload, wrapped);
-      return {
-        ok: true,
-        vault: localPayload,
-        lastSyncedAt: uploadResult.lastSyncedAt,
-        lastCheckedAt: uploadResult.lastSyncedAt,
-      };
+      return await syncVault(candidateConfig, "upload", undefined, options);
     } catch (error) {
-      if (error?.code === "VAULT_LOCKED") {
-        return { ok: false, error: error.message || "请先解锁保险箱" };
-      }
-      return { ok: false, error: error?.message || "上传失败" };
+      return { ok: false, error: error.message || "上传失败" };
     }
   });
-  ipcMain.handle("sync:download", async (_event, masterPassword, candidateConfig) => {
+  requireSession("sync:cancelChoice", (_event, token) => {
+    if (pendingSyncChoice?.token === token) pendingSyncChoice = null;
+    return { ok: true };
+  });
+  requireSession("sync:download", async (_event, _masterPassword, candidateConfig, resolution) => {
     try {
-      const resolvedMasterPassword = String(masterPassword ?? "").trim() || getActiveMasterPasswordOrThrow();
-      const config = resolveSyncConfig(candidateConfig || {});
-      const validation = validateSyncConfig(config);
-      if (!validation.ok) return validation;
-      const remoteResult = await readRemoteVault(config, resolvedMasterPassword);
-      if (!remoteResult.ok) return remoteResult;
-      if (!remoteResult.exists) {
-        return { ok: false, error: "坚果云上还没有保险箱文件，请先上传" };
-      }
-
-      if (fs.existsSync(getVaultFilePath())) {
-        const backupResult = createVaultBackup("before-webdav-download");
-        if (!backupResult.ok) return { ok: false, error: "自动备份失败，已取消下载" };
-      }
-
-      applySyncedVault(resolvedMasterPassword, remoteResult.payload, remoteResult.wrapped);
-      const lastSyncedAt = touchSyncLastSyncedAt(config);
-      return { ok: true, vault: remoteResult.payload, lastSyncedAt, lastCheckedAt: lastSyncedAt };
+      return await syncVault(candidateConfig, "download", resolution);
     } catch (error) {
-      if (error?.code === "VAULT_LOCKED") {
-        return { ok: false, error: error.message || "请先解锁保险箱" };
-      }
       return { ok: false, error: error?.message || "下载失败" };
     }
   });
-  ipcMain.handle("sync:syncNow", async (_event, masterPassword, payload, candidateConfig) => {
+  requireSession("sync:syncNow", async (_event, _masterPassword, _payload, candidateConfig, resolution) => {
     try {
-      const resolvedMasterPassword = String(masterPassword ?? "").trim() || getActiveMasterPasswordOrThrow();
-      const config = resolveSyncConfig(candidateConfig || {});
-      const validation = validateSyncConfig(config);
-      if (!validation.ok) return validation;
-      const ensured = await ensureWebdavDirectory(config);
-      if (!ensured.ok) return ensured;
-
-      let localPayload = payload || vaultCache;
-      if (!localPayload) {
-        const localState = loadVaultFile();
-        localPayload = localState.exists && !localState.corrupted
-          ? decryptJson(resolvedMasterPassword, localState.data, { dataKey: activeDataKey })
-          : defaultVault();
-      }
-      const remoteResult = await readRemoteVault(config, resolvedMasterPassword);
-      if (!remoteResult.ok) return remoteResult;
-
-      let nextPayload = localPayload;
-      let remoteWrapped = null;
-      if (remoteResult.exists) {
-        nextPayload = mergeVaultPayloads(localPayload, remoteResult.payload);
-        remoteWrapped = encryptVaultForSave(resolvedMasterPassword, nextPayload);
-      } else {
-        remoteWrapped = encryptVaultForSave(resolvedMasterPassword, localPayload);
-      }
-
-      if (fs.existsSync(getVaultFilePath())) {
-        const backupResult = createVaultBackup("before-webdav-sync");
-        if (!backupResult.ok) return { ok: false, error: "自动备份失败，已取消同步" };
-      }
-
-      const uploadResult = await writeRemoteVault(config, remoteWrapped);
-      if (!uploadResult.ok) return uploadResult;
-      applySyncedVault(resolvedMasterPassword, nextPayload, remoteWrapped);
-      return {
-        ok: true,
-        vault: nextPayload,
-        merged: remoteResult.exists,
-        lastSyncedAt: uploadResult.lastSyncedAt,
-        lastCheckedAt: uploadResult.lastSyncedAt,
-      };
+      return await syncVault(candidateConfig, "sync", resolution);
     } catch (error) {
-      if (error?.code === "VAULT_LOCKED") {
-        return { ok: false, error: error.message || "请先解锁保险箱" };
-      }
       return { ok: false, error: error?.message || "同步失败" };
     }
   });
-  ipcMain.handle("vault:getCurrent", () => vaultCache ?? loadVaultFile().data);
+  requireSession("vault:getCurrent", () => vaultCache);
 
   ipcMain.handle("vault:unlock", (_event, masterPassword, dataKey) => {
-    return unlockVaultWithPassword(masterPassword, { createIfMissing: true, dataKey });
+    try {
+      return unlockVaultWithPassword(masterPassword, { createIfMissing: true, dataKey });
+    } catch {
+      return { ok: false, error: "创建保险箱失败，请检查磁盘空间和权限" };
+    }
   });
 
-  ipcMain.handle("vault:enableBiometric", async (_event, masterPassword) => {
+  requireSession("vault:enableBiometric", async (_event, masterPassword) => {
     if (!canUseBiometricUnlock()) {
       return { ok: false, error: "当前设备或系统不支持 Touch ID 解锁" };
     }
-    const resolvedMasterPassword = String(masterPassword ?? "").trim() || activeMasterPassword;
+    const resolvedMasterPassword = String(masterPassword ?? "") || activeMasterPassword;
     if (!String(resolvedMasterPassword ?? "").trim()) {
       return { ok: false, error: "请先解锁保险箱" };
     }
@@ -2209,7 +2203,9 @@ ipcMain.handle("update:cancelDownload", () => {
     }
     try {
       decryptJson(resolvedMasterPassword, vaultState.data, { dataKey: activeDataKey });
+      const signal = vaultTasks.signal;
       await systemPreferences.promptTouchID(platformConfig.biometricPromptEnable);
+      signal.throwIfAborted();
       const result = saveBiometricSecret(resolvedMasterPassword);
       broadcastStatus();
       return result;
@@ -2224,7 +2220,7 @@ ipcMain.handle("update:cancelDownload", () => {
     }
   });
 
-  ipcMain.handle("vault:disableBiometric", () => {
+  requireSession("vault:disableBiometric", () => {
     try {
       deleteBiometricFile();
       broadcastStatus();
@@ -2239,7 +2235,9 @@ ipcMain.handle("update:cancelDownload", () => {
       return { ok: false, error: "当前设备或系统不支持 Touch ID 解锁" };
     }
     try {
+      const signal = vaultTasks.signal;
       await systemPreferences.promptTouchID(platformConfig.biometricPromptUnlock);
+      signal.throwIfAborted();
     } catch {
       return { ok: false, error: "Touch ID 验证未通过" };
     }
@@ -2250,14 +2248,33 @@ ipcMain.handle("update:cancelDownload", () => {
     return result;
   });
 
-  ipcMain.handle("vault:save", (_event, masterPassword, payload) => {
+  requireSession("vault:save", (_event, masterPassword, payload, expectedRevision) => {
     try {
-      const resolvedMasterPassword = String(masterPassword ?? "").trim() || getActiveMasterPasswordOrThrow();
+      // A merged response may still be in transit when a copy, rename or
+      // queued save submits a full snapshot from the old renderer state.
+      if (expectedRevision !== vaultFingerprint) {
+        assertUnchanged();
+        return {
+          ok: false, stale: true, ...vaultSnapshot(),
+          error: "保险箱内容已更新，已保留最新版本。请核对后重新保存。",
+        };
+      }
+      // Deletion always first writes a tombstone. Only records already in
+      // the recycle bin may disappear in a subsequent purge or clear.
+      const next = indexEntries(payload);
+      const live = vaultCache.entries.filter((entry) => !entry.deletedAt);
+      if (next.size < live.length || live.some((entry) => {
+        const id = String(entry.id || entry.entryId || "").trim();
+        return id && !next.has(id);
+      })) {
+        return { ok: false, error: "保存内容缺少现有记录，已保留原保险箱，请重新解锁" };
+      }
+      const resolvedMasterPassword = getActiveMasterPasswordOrThrow();
       const wrapped = encryptVaultForSave(resolvedMasterPassword, payload);
       saveVaultFile(wrapped);
       vaultCache = payload;
-      broadcastStatus();
-      return { ok: true };
+      broadcastStatus({ exists: true, corrupted: false, data: wrapped });
+      return { ok: true, revision: vaultFingerprint };
     } catch (error) {
       if (error?.code === "VAULT_LOCKED") {
         return { ok: false, error: error.message || "请先解锁保险箱" };
@@ -2272,7 +2289,7 @@ ipcMain.handle("update:cancelDownload", () => {
     }
   });
 
-  ipcMain.handle("vault:createBackup", (_event, reason) => {
+  requireSession("vault:createBackup", (_event, reason) => {
     try {
       return createVaultBackup(reason);
     } catch {
@@ -2280,7 +2297,7 @@ ipcMain.handle("update:cancelDownload", () => {
     }
   });
 
-  ipcMain.handle("vault:changePassword", (_event, currentPassword, nextPassword) => {
+  requireSession("vault:changePassword", (_event, currentPassword, nextPassword) => {
     const vaultState = loadVaultFile();
     if (vaultState.corrupted) {
       return { ok: false, error: "保险箱文件已损坏，请先导入备份或修复文件" };
@@ -2293,6 +2310,7 @@ ipcMain.handle("update:cancelDownload", () => {
     }
 
     try {
+      assertUnchanged(vaultState);
       const decrypted = decryptVault(currentPassword, vaultState.data, { dataKey: activeDataKey });
       const payload = decrypted.payload;
       const nextPayload = {
@@ -2304,16 +2322,18 @@ ipcMain.handle("update:cancelDownload", () => {
         dataKey: activeDataKey,
         format: decrypted.dataKeyVault || activeDataKey ? "v3" : "v2",
       });
+      const backup = createVaultBackup("before-password-change");
+      if (!backup.ok) return { ok: false, error: "自动备份失败，已取消修改" };
       saveVaultFile(wrapped);
-      deleteRecoveryFile();
       vaultCache = nextPayload;
       activeMasterPassword = String(nextPassword ?? "");
+      deleteRecoveryFile();
       if (biometricStatus().configured) {
         saveBiometricSecret(nextPassword);
       }
       resetUnlockFailures();
       broadcastStatus();
-      return { ok: true, vault: nextPayload, recoveryReset: true };
+      return { ok: true, ...vaultSnapshot(), recoveryReset: true, backupPath:backup.filePath };
     } catch (error) {
       if (error?.code === "DATA_KEY_REQUIRED") {
         return { ok: false, error: "请先输入数据钥匙，再修改主密码" };
@@ -2321,12 +2341,14 @@ ipcMain.handle("update:cancelDownload", () => {
       if (error?.code === "DATA_KEY_INVALID") {
         return { ok: false, error: "数据钥匙不正确，无法修改主密码" };
       }
+      if (error?.code === "VAULT_CHANGED") return { ok: false, error: error.message };
+      if (error?.syscall) return { ok: false, error: "无法写入保险箱或更新本机设置，请检查磁盘空间和权限" };
       consumeUnlockFailure();
       return { ok: false, error: "当前主密码不正确" };
     }
   });
 
-  ipcMain.handle("vault:setupRecovery", (_event, masterPassword, questions, answers) => {
+  requireSession("vault:setupRecovery", (_event, masterPassword, questions, answers) => {
     const questionList = Array.isArray(questions) ? questions.map((item) => String(item ?? "").trim()) : [];
     const answerList = Array.isArray(answers) ? answers.map((item) => String(item ?? "")) : [];
     if (questionList.length !== 1 || questionList.some((item) => !item)) {
@@ -2341,7 +2363,7 @@ ipcMain.handle("update:cancelDownload", () => {
     }
 
     try {
-      const resolvedMasterPassword = String(masterPassword ?? "").trim() || getActiveMasterPasswordOrThrow();
+      const resolvedMasterPassword = getActiveMasterPasswordOrThrow();
       decryptJson(resolvedMasterPassword, vaultState.data, { dataKey: activeDataKey });
       const now = new Date().toISOString();
       saveRecoveryFile({
@@ -2367,6 +2389,7 @@ ipcMain.handle("update:cancelDownload", () => {
   });
 
   ipcMain.handle("vault:recoverWithAnswers", (_event, answers, dataKey = "") => {
+    if (unlockLockedUntil > Date.now()) return { ok: false, error: "尝试次数过多，请稍后再试" };
     const recovery = loadRecoveryFile();
     if (!recovery.exists) {
       return { ok: false, unavailable: true, error: "还没有设置安全问题" };
@@ -2387,27 +2410,22 @@ ipcMain.handle("update:cancelDownload", () => {
         return { ok: false, error: "当前保险箱不可用，无法解锁" };
       }
 
-      const nextDataKey = String(dataKey ?? "").trim();
-      const decrypted = decryptVault(recoveredPassword, vaultState.data, {
-        dataKey: nextDataKey || activeDataKey,
-      });
+      const nextDataKey = String(dataKey ?? "").trim() ||
+        (isDataKeyVault(vaultState.data) ? readRememberedDataKey().dataKey || "" : "");
+      const decrypted = decryptVault(recoveredPassword, vaultState.data, { dataKey: nextDataKey });
       const payload = decrypted.payload;
+      invalidateVaultTasks();
       vaultCache = payload;
+      vaultFingerprint = vaultState.fingerprint;
       activeMasterPassword = recoveredPassword;
-      if (nextDataKey) {
-        activeDataKey = nextDataKey;
-      } else if (!activeDataKey) {
-        loadRememberedDataKeyIntoSession();
-      }
+      activeDataKey = nextDataKey;
+      justCreatedVault = false;
       if (biometricStatus().configured) {
         saveBiometricSecret(recoveredPassword);
       }
       resetUnlockFailures();
       broadcastStatus();
-      return {
-        ok: true,
-        vault: payload,
-      };
+      return { ok: true, ...vaultSnapshot() };
     } catch (error) {
       if (error?.code === "DATA_KEY_REQUIRED") {
         return {
@@ -2428,9 +2446,9 @@ ipcMain.handle("update:cancelDownload", () => {
     }
   });
 
-  ipcMain.handle("vault:export", (_event, masterPassword, payload) => {
+  requireSession("vault:export", (_event, masterPassword, payload) => {
     try {
-      return encryptVaultForSave(masterPassword, payload);
+      return encryptVaultForSave(getActiveMasterPasswordOrThrow(), payload, { exportCopy: true });
     } catch (error) {
       if (error?.code === "DATA_KEY_REQUIRED") {
         return { ok: false, error: "请先输入数据钥匙，再导出保险箱" };
@@ -2444,23 +2462,9 @@ ipcMain.handle("update:cancelDownload", () => {
 
   ipcMain.handle("vault:import", (_event, masterPassword, wrapped) => {
     try {
-      const decrypted = decryptVault(masterPassword, wrapped, { dataKey: activeDataKey });
-      const payload = decrypted.payload;
-      saveVaultFile(decrypted.legacy ? encryptJson(masterPassword, payload, {
-        dataKey: activeDataKey,
-        vaultKey: decrypted.vaultKey || undefined,
-        format: activeDataKey ? "v3" : "v2",
-      }) : wrapped);
-      deleteRecoveryFile();
-      vaultCache = payload;
-      activeMasterPassword = String(masterPassword ?? "");
-      if (biometricStatus().configured) {
-        saveBiometricSecret(masterPassword);
-      }
-      resetUnlockFailures();
-      broadcastStatus();
-      return { ok: true, vault: payload };
+      return importVault(masterPassword, wrapped, activeDataKey);
     } catch (error) {
+      if (error?.code === "CORRUPT_ENTRIES" || error?.code === "VAULT_CHANGED") return { ok: false, error: error.message };
       if (error?.code === "DATA_KEY_REQUIRED") {
         return { ok: false, error: "请先输入数据钥匙，再导入保险箱" };
       }
@@ -2471,22 +2475,27 @@ ipcMain.handle("update:cancelDownload", () => {
     }
   });
 
-  ipcMain.handle("vault:getCached", () => vaultCache ?? defaultVault());
+  requireSession("vault:getCached", () => vaultCache);
 
-  ipcMain.handle("vault:exportFile", async (_event, masterPassword, payload) => {
+  requireSession("vault:exportFile", async (_event, masterPassword, payload) => {
+    const signal = vaultTasks.signal;
     const result = await dialog.showSaveDialog({
-      title: "导出 Coco Dense Vault",
-      defaultPath: path.join(app.getPath("downloads"), "Coco Dense-vault.json"),
+      title: "导出 Coco_Dense Vault",
+      defaultPath: path.join(app.getPath("downloads"), "Coco_Dense-vault.json"),
       filters: [{ name: "Vault File", extensions: ["json"] }],
     });
-    if (result.canceled || !result.filePath) {
+    if (signal.aborted || result.canceled || !result.filePath) {
       return { ok: false, canceled: true };
     }
 
     try {
-      const resolvedMasterPassword = String(masterPassword ?? "").trim() || getActiveMasterPasswordOrThrow();
-      const wrapped = encryptVaultForSave(resolvedMasterPassword, payload);
-      fs.writeFileSync(result.filePath, JSON.stringify(wrapped, null, 2), "utf8");
+      const resolvedMasterPassword = getActiveMasterPasswordOrThrow();
+      if ([getVaultFilePath(), getDataKeyFilePath(), getRecoveryFilePath(), getSyncConfigFilePath(), getBiometricFilePath()]
+        .some((item) => path.resolve(result.filePath).toLowerCase() === path.resolve(item).toLowerCase())) {
+        return { ok: false, error: "请选择保险箱目录以外的备份位置" };
+      }
+      const wrapped = encryptVaultForSave(resolvedMasterPassword, payload, { exportCopy: true });
+      atomicWriteJson(result.filePath, wrapped);
       return { ok: true, filePath: result.filePath };
     } catch (error) {
       if (error?.code === "VAULT_LOCKED") {
@@ -2502,67 +2511,31 @@ ipcMain.handle("update:cancelDownload", () => {
     }
   });
 
-  ipcMain.handle("vault:importFile", async (_event, masterPassword, dataKey) => {
-    const result = await dialog.showOpenDialog({
-      title: "导入 Coco Dense Vault",
-      properties: ["openFile"],
-      filters: [{ name: "Vault File", extensions: ["json"] }],
-    });
-    if (result.canceled || !result.filePaths.length) {
-      return { ok: false, canceled: true };
-    }
-
-    const filePath = result.filePaths[0];
-    try {
-      if (String(dataKey ?? "").trim()) {
-        activeDataKey = String(dataKey ?? "").trim();
-      }
-      const wrapped = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      const decrypted = decryptVault(masterPassword, wrapped, { dataKey: activeDataKey });
-      const payload = decrypted.payload;
-
-      let backupPath = "";
-      if (fs.existsSync(getVaultFilePath())) {
-        const backupResult = createVaultBackup("before-import");
-        if (!backupResult.ok) {
-          return { ok: false, error: "自动备份失败，已取消导入" };
-        }
-        backupPath = backupResult.filePath;
-      }
-
-      saveVaultFile(decrypted.legacy ? encryptJson(masterPassword, payload, {
-        dataKey: activeDataKey,
-        vaultKey: decrypted.vaultKey || undefined,
-        format: activeDataKey ? "v3" : "v2",
-      }) : wrapped);
-      deleteRecoveryFile();
-      vaultCache = payload;
-      activeMasterPassword = String(masterPassword ?? "");
-      if (biometricStatus().configured) {
-        saveBiometricSecret(masterPassword);
-      }
-      resetUnlockFailures();
-      broadcastStatus();
-      return { ok: true, vault: payload, filePath, backupPath };
-    } catch (error) {
-      if (error?.code === "DATA_KEY_REQUIRED") {
-        return { ok: false, error: "请先输入数据钥匙，再导入保险箱" };
-      }
-      if (error?.code === "DATA_KEY_INVALID") {
-        return { ok: false, error: "数据钥匙不正确，无法导入保险箱" };
-      }
-      return { ok: false, error: "导入失败，文件格式或密码不正确" };
-    }
+  cancelImport = registerImport({
+    ipcMain, dialog,
+    allowed: event => isVaultSender(event) || (loginWindow && !loginWindow.isDestroyed() &&
+      event.sender === loginWindow.webContents && event.senderFrame === event.sender.mainFrame && !isVaultUnlocked()),
+    snapshot: () => ({ signal:vaultTasks.signal, expected:vaultFingerprint || currentVaultFingerprint() }),
+    fingerprint: fileFingerprint,
+    current: currentVaultFingerprint,
+    inspect(password, wrapped, key) {
+      const { nextKey, decrypted } = readImport(password, wrapped, key);
+      return { backup:decrypted.payload, local:vaultCache, addsKey:Boolean(nextKey && !decrypted.dataKeyVault) };
+    },
+    commit(...args) {
+      const result = importVault(...args);
+      if (result.ok) restoreReceipt = { backupPath:result.backupPath, syncPaused:result.syncPaused };
+      return result;
+    },
   });
-
-  ipcMain.handle("shell:openExternal", (_event, targetUrl) => {
+  ipcMain.handle("shell:openExternal", async (_event, targetUrl) => {
     if (!targetUrl) return { ok: false, error: "地址为空" };
 
     const validated = validateExternalUrl(targetUrl);
     if (!validated.ok) return validated;
 
     try {
-      shell.openExternal(validated.href);
+      await shell.openExternal(validated.href);
       return { ok: true };
     } catch {
       return { ok: false, error: "无法打开网址" };
@@ -2584,14 +2557,10 @@ ipcMain.handle("update:cancelDownload", () => {
   ipcMain.handle("avatar:save", (_event, base64Data) => {
     try {
       const avatarPath = path.join(app.getPath("userData"), "avatar.png");
-      console.log("Avatar save path:", avatarPath);
-      console.log("Avatar data length:", base64Data?.length);
       const buffer = Buffer.from(base64Data, "base64");
-      fs.writeFileSync(avatarPath, buffer);
-      console.log("Avatar saved successfully");
+      atomicWrite(avatarPath, buffer);
       return { ok: true };
     } catch (error) {
-      console.error("Avatar save error:", error);
       return { ok: false, error: error?.message || "保存头像失败" };
     }
   });
@@ -2647,16 +2616,12 @@ function createVaultWindow() {
   vaultWindow.webContents.once("did-finish-load", () => {
     if (isVaultUnlocked()) {
       vaultWindow.webContents.send("app:showVault", {
-        vault: vaultCache,
+        ...vaultSnapshot(), needsSetup: justCreatedVault,
       });
     } else {
       vaultWindow.webContents.send("app:clearAuth");
     }
-    vaultWindow.webContents.send("app:status", {
-      hasVault: loadVaultFile().exists,
-      corrupted: loadVaultFile().corrupted,
-      lockedUntil: unlockLockedUntil,
-    });
+    broadcastStatus();
   });
   bindMacCloseToHide(vaultWindow, () => loginWindow);
   bindDesktopCloseToQuit(vaultWindow, () => loginWindow);
@@ -2683,6 +2648,9 @@ if (gotSingleInstanceLock) {
 
     configureApplicationMenu();
     wireWindowControls();
+    const lockForSystem = () => lockVault({ silent: true });
+    powerMonitor.on("lock-screen", lockForSystem);
+    powerMonitor.on("suspend", lockForSystem);
     createVaultWindow();
     createLoginWindow();
 
@@ -2698,7 +2666,9 @@ if (gotSingleInstanceLock) {
   });
 }
 
-app.on("before-quit", () => {
+app.on("before-quit", event => {
+  if (deferExitForEditor(event)) return;
+  clearSession();
   isQuitting = true;
 });
 

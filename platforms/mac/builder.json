@@ -3,14 +3,15 @@
   "mac": {
     "icon": "assets/app-icon.icns",
     "category": "public.app-category.productivity",
-    "artifactName": "Coco.Dense-${version}-${arch}.${ext}",
+    "artifactName": "Coco_Dense-${version}-${arch}.${ext}",
     "target": [
       "dmg",
       "zip"
     ],
-    "identity": null
+    "identity": "-",
+    "hardenedRuntime": false
   },
   "dmg": {
-    "artifactName": "Coco.Dense-${version}-${arch}.${ext}"
+    "artifactName": "Coco_Dense-${version}-${arch}.${ext}"
   }
 }

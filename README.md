@@ -1,327 +1,118 @@
-<p align="center">
-  <img src="assets/app-icon.png" width="96" alt="Coco Dense" />
-</p>
+<p align="center"><img src="assets/app-icon.png" width="84" alt="Coco_Dense"></p>
 
-<h1 align="center">Coco Dense</h1>
+# Coco_Dense
 
-<p align="center">
-  <strong>本地优先、支持云同步的加密密码与资料保险箱</strong>
-</p>
+**0.3.0 · Windows、macOS 和 Android**
 
-<p align="center">
-  <img src="https://img.shields.io/badge/version-0.2.1-blue?style=flat-square" alt="version" />
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey?style=flat-square" alt="platform" />
-  <img src="https://img.shields.io/badge/runtime-Electron%2034-47848F?style=flat-square&logo=electron" alt="electron" />
-  <img src="https://img.shields.io/badge/storage-local%20encrypted-success?style=flat-square" alt="storage" />
-</p>
+本地优先的个人保险箱，沿用 V2、V3 加密文件格式。可以只在本机使用，也可以通过自己的 WebDAV 服务同步。桌面端和 Android 端都在本仓库维护。
 
-<p align="center">
-  数据默认保存在本地，内容以 <strong>AES-256-GCM</strong> 加密存储。<br/>
-  主密码不明文落盘，解锁链路包含主密码、数据钥匙、设备侧会话状态等多层保护。
-</p>
+[下载安装包](https://github.com/kingcoco999/Coco_Dense/releases/tag/v0.3.0) · [更新日志](CHANGELOG.md) · [Android 指南](android/README.md)
 
----
+## 安装
 
-## 项目定位
+升级前先导出加密备份，妥善保留主密码和数据钥匙。完全退出已运行的旧版再安装，避免再次打开旧窗口。可在「设置 → 更新」核对版本。
 
-`Coco Dense` 是一个桌面端个人保险箱，当前重点覆盖这几类需求：
+| 平台 | 下载和使用 |
+| --- | --- |
+| Windows x64 | 下载 `Coco_Dense-0.3.0-x64-Setup.exe` 运行安装程序 |
+| macOS Apple 芯片 | 打开 `Coco_Dense-0.3.0-arm64.dmg`，把 `Coco_Dense.app` 拖入「应用程序」 |
+| Android 12 及以上 | 安装 `Coco_Dense-android-v0.3.0.apk`，与原版并存。通过加密备份迁移记录 |
 
-- 账号密码与敏感资料集中管理
-- 本地加密存储，尽量降低明文暴露面
-- 通过 WebDAV 做跨设备同步
-- 支持文件夹组织、搜索、筛选、备份导入导出
-- 支持应用内检查 GitHub Release 更新
+Windows 版未使用商业代码签名，macOS 版为本地签名，未经 Apple 公证。建议先对照发行页的 `SHA256SUMS.txt` 检查完整性。本项目尚未通过独立安全审计。
 
-当前仓库已经整理为：
+## 日常取用
 
-- `shared/`：macOS 和 Windows 共用的业务逻辑、主进程逻辑、预加载层、渲染层 UI
-- `platforms/mac/`：macOS 专属配置与打包配置
-- `platforms/win/`：Windows 专属配置与打包配置
+桌面端沿用 [Coco Dense 0.2.1](https://github.com/kingcoco999/Coco_Dense/tree/d0c0b5680a4a8eeb1b9ad9150b1f3d42403acf4b) 的图标、Mac 风格双栏、红黄绿窗口控件和四格详情。默认窗口为 760 × 540，侧栏宽 220 像素。右上角的「新增」在编辑时变为「保存」，进入设置后变为「返回」。点击顶部同步状态可查看检查时间、手动同步或处理差异。
 
-这意味着大部分功能改动只要发生在 `shared/`，两端都会一起生效。
+解锁已有记录的保险箱后，右栏只显示图标和应用名称。点左下角「全部」可切换到收藏或最近记录，点详情里的星标即可收藏。空保险箱仍会提示新增记录或从加密备份恢复。在「设置 → 通用」可以选择浅色、深色或跟随系统。
 
----
+- **快速复制**　点详情里的名称、网址、账号或密码卡片复制对应内容。名称只复制站点名。点眼睛可以查看或隐藏密码。鼠标移到左栏记录上，点人形图标复制账号，点钥匙复制密码，右栏保持原来的记录。搜索预览和编辑草稿也可以直接复制。
+- **键盘操作**　在列表选中或用方向键预选记录，按 `Ctrl+Shift+U` 复制账号，`Ctrl+Shift+P` 复制密码。启用二次确认时，在 3 秒内再按一次相同的按钮或组合键。`Ctrl+/` 查看快捷键，`Ctrl+L` 锁定。macOS 上用 Command 替换 Ctrl。
+- **粘贴完成**　切回软件，点顶栏带 × 的剪贴板按钮。清理前会核对本次复制标识和当前文字。其他程序写入不同文字时保留新内容。「设置 → 安全」可设定自动清理时间。系统剪贴板历史和其他程序留存的副本不在清理范围内。
+- **在另一台设备手输**　点密码旁的「大字查看」，每四位一组，下方标出序号，数字和符号用不同颜色区分。按 Esc、切走窗口或锁定即隐藏。
+- **修改密码**　按 `Ctrl+E` 编辑，点「生成密码」。可选 8 至 64 位、四类字符和排除易混字符，也可生成 4 至 12 位数字 PIN。复制候选值不会替换草稿。确认网站接受后再点「采用密码」，按 `Ctrl+S` 保存。修改保险箱中的记录不会修改网站上的密码。
 
-## 当前功能清单
+## 找到正确的账号
 
-### 1. 保险箱与数据模型
+给同一网站的记录分别加上「团队开发」「正式发布」「旧项目」等用途别名。左栏的彩色圆点表示优先级，普通记录下方显示标签，同站记录显示用途和脱敏账号。桌面端自动给没有别名的旧记录找提示，优先显示更少见的标签、不同分组或网站主机名。名称、提示和脱敏账号仍完全相同时显示编号。编号只用于辨认，筛选或排序不改变编号，增删同名记录时可能重排。右键「设置用途别名」可以直接进入该字段。
 
-- 支持创建加密保险箱
-- 支持主密码 + 数据钥匙双层解锁
-- 支持修改主密码
-- 支持安全问题辅助恢复主密码
-- 支持条目增删改查
-- 支持字段：
-  - 名称
-  - 账号
-  - 密码
-  - 网址
-  - 标签
-  - 优先级
-  - 备注
-- 支持文件夹分组与条目归类
-- 支持空库、新库、已加密库等不同状态处理
+| 操作 | 桌面端 |
+| --- | --- |
+| 切换同站账号 | 点详情上方「同站 … 个账号」，跨分组查找用途与账号。方向键预选，回车确认，Esc 取消，保留原列表搜索和位置 |
+| 新增同站账号 | 在详情「更多」或切换窗口点「新增同站账号」。沿用名称、分组和网址的主机与路径，账号、密码、标签、备注留空。取消新增可回到原记录 |
+| 筛选范围 | 搜索框下方选择标签和优先级，点各自的 × 可单独取消。点搜索框右边的筛选图标选分组。左下角「全部」菜单可切换收藏、最近、同站和待补用途 |
+| 整理旧记录 | 点「全部 → 待补用途 → 开始整理」。按 `Ctrl+Shift+S` 保存并继续，或点「先跳过」。可用搜索词或分组缩小范围 |
+| 常用记录 | 点详情里的星标，之后通过「全部 → 收藏」找回。「最近」按复制或打开网址的时间排序 |
+| 查找 | 按 Ctrl+F 或 Ctrl+K，macOS 使用 Command。输入 `github 发布` 可同时匹配网站和别名 |
+| 扩大搜索范围 | 筛选后找不到记录时，点「在全部记录中搜索」，保留已输入的关键词 |
+| 扫描列表 | 搜索框中用上下键预选，Enter 打开。右侧空闲时，唯一匹配或预选的记录可直接复制。列表中 Home 和 End 可跳到两端 |
+| 恢复原来位置 | 搜索框中按 Esc 或点「全部清除」。筛选隐藏原账号时可返回原记录，跨分组切换后可点「定位到列表」 |
+| 调整列表 | 拖动分隔线或聚焦后按左右方向键，双击或按 Enter 还原。左下角「列表显示方式」可更改分组方式和行高 |
+| 组织记录 | 拖到分组标题即可移动，拖到列表底部移出分组。`Ctrl+Shift+N` 新增分组。右键或 Shift+F10 可查看其他操作，F2 重命名 |
 
-### 2. 搜索与整理
+两端依照记录的名称识别同站，忽略大小写、全半角差异和首尾空格。切换账号时不搜索备注和密码。桌面端支持中文拼音首字母。两端都支持用空格组合查询名称、用途别名、账号、网址、标签、文件夹和备注。密码不参与检索。列表仅做视觉脱敏，输入的查询仍会匹配完整账号。避免在共享屏幕时键入敏感内容。
 
-- 支持按名称搜索
-- 支持拼音首字母模糊搜索
-- 支持按文件夹筛选
-- 支持按标签筛选
-- 支持按优先级筛选
-- 支持文件夹展开 / 收起
-- 支持文件夹右键菜单管理
+## 找回误删的账号
 
-### 3. 安全能力
+点详情右上角「删除」，再次确认才会移入回收站。刚删除或移动分组时，可在列表底部点「撤销」，或在输入框外按 `Ctrl+Z`。提示消失后，打开「设置 → 备份与迁移 → 打开回收站」。用空格组合搜索名称、用途别名、原分组和标签，例如 `GitHub 项目组`。也可搜索账号。支持拼音首字母，搜索范围不含网址、备注和密码。Ctrl+F 或 Command+F 聚焦搜索框，Esc 清除搜索。离开回收站或锁定后清除搜索词。
 
-- 数据使用 `AES-256-GCM` 加密
-- 主密码通过 `PBKDF2` 派生密钥
-- 主密码不在渲染层长期缓存
-- 数据钥匙单独参与保险箱解锁与同步
-- 支持 Touch ID 解锁链路
-- 支持剪贴板定时清空
-- 支持自动锁定
-- 支持手动锁定
-- 自动锁定已改为后台静默执行，不强制抢前台
-- 解锁失败有保护逻辑
+恢复前可核对用途、脱敏账号、原分组和删除时间，并选择恢复到哪个分组。原分组已不存在时默认恢复到「未分组」。筛选期间隐藏「清空回收站」。彻底删除前会再次显示所选记录的信息，同步更新会取消等待确认的删除操作。
 
-### 4. 同步与备份
+## 密码健康
 
-- 支持 WebDAV 同步
-- 已兼容坚果云这类第三方 WebDAV 服务
-- 支持双向同步
-- 支持条目与文件夹一起同步
-- 支持旧结构兼容读取
-- 已避免“新装空库错误覆盖云端已有数据”的问题
-- 支持导出加密保险箱文件
-- 支持导入保险箱备份文件
+桌面顶栏和 Android 的健康页可以检查未删除、密码非空的记录。点检查结果打开对应记录。想更换登录密码时，先在所属网站完成修改，再更新保险箱。
 
-### 5. 更新能力
+- 重复使用按完整密码比较，保留所有空格，命中时列出所有有关记录。
+- 过短或单一指少于 12 个 Unicode 码点，或只重复同一个字符。这是简单规则，无法证明其他密码的强度。
+- 一年未改指距离密码上次更改已满 365 天。旧记录缺少专用时间时，用修改或创建时间估算，界面会提示。没有可解析日期的记录不参与这项判断。
 
-- 解锁后自动检查 GitHub Release 更新
-- 支持手动检查更新
-- 支持展示版本号、更新日志、下载入口
-- 支持“今日不再提醒”
-- 支持下载后直接打开安装包
-- 当前更新仓库已切换到：
-  - `https://github.com/is-coco/Coco_Dense`
+检查只在本机内存中进行，不调用外部泄露数据库，不上传检查报告。同一条记录可同时出现在不同类别中。
 
-### 6. 桌面端交互
+## 从旧版升级
 
-- 自定义标题栏
-- 自定义下拉菜单
-- 支持键盘导航与 Esc 收起
-- 支持备注区局部复制
-- 支持密码强度提示
-- 支持随机密码生成
+1. 原桌面版沿用 `coco-dense` 数据目录，升级后使用原主密码解锁。新版本保留主密码首尾空格，旧版曾去掉这些空格，请按当时实际保存的密码输入。
+2. 如使用独立预览版或更换设备，在原设备导出加密 JSON，在新客户端的「备份与迁移」导入。导入会替换当前保险箱，请先分别备份并核对预览中的记录数和分组数。
+3. 核对账号、回收站和分组后重新锁定并解锁。若导入过备份，请重新配置恢复问题，检查设备侧解锁方式和同步关联。
+4. 两端默认使用 `/CocoDense/vault.json`。导入后如已有同步关联，会先暂停同步。确认两端的服务器、账号及实际路径一致后再保存。
 
----
+## 两台设备如何同步
 
-## 最近已修复的重要问题
+1. 先在两台设备上核对 WebDAV 账号、独立路径和保险箱凭据。桌面端「测试连接」只检查连通性，点「保存配置」才会变更关联。点顶栏云图标查看最近同步和检查时间。
+2. 「双向合并」按上次共同版本比较每条记录和分组。不同记录上的改动可同时保留。首次关联时，同一标识下内容不同会要求确认。后台检查不会弹出版本选择框，点顶栏「查看差异」逐条处理。
+3. 同一记录两边都改了，先看差异字段、脱敏账号、时间和删除状态，再选择要保留的完整版本。密码和备注不显示在对比页。取消不应用选择，云端再次变动要重新确认。桌面编辑时若发现原记录已变化，草稿可另存副本。
+4. 桌面端「合并到本机」这一次不上传。本机剩余修改会标记为待同步，下一次自动同步仍可能上传。两端修改不同偏好选项时按键合并，同一选项双改时依旧参考保险箱修改时间。
+5. 新建使用 `If-None-Match: *`。修改已有云端文件需要强 ETag。文件消失时停止自动重建，确认路径后手动上传。跨端 WebDAV 加密文件上限为 32 MiB，超限停止并提示。桌面本地搜索容量与云端文件上限分别计算。
 
-以下内容对接手项目的人尤其重要，因为它们影响同步、安全和桌面行为：
+保留独立备份。长期离线设备、缺失同步历史和回收站永久删除的组合可能需要人工核对。
 
-- 修复了解锁时手动输入的数据钥匙会被 remembered data key 覆盖的问题
-- 修复了双向同步只同步条目、不同步文件夹的问题
-- 修复了新装或清本地缓存后，空库可能覆盖云端已有数据的问题
-- 修复了手动锁定后窗口尺寸被异常改成 `760 x 540` 的问题
-- 修复了自动锁定会把应用强制切回前台、打断用户操作的问题
-- 修复了更新页和应用内更新逻辑仍指向旧仓库地址的问题
-- 调整了 GitHub Release 工作流，现在只发布干净的安装包，不再混入 `blockmap` 和 `latest.yml`
+## 开发和验证
 
----
+使用 Node.js 24.15 或更新的 24.x 版本。依赖版本由锁文件固定。
 
-## 当前版本与安装包
-
-当前仓库版本：
-
-- `0.1.0`
-
-当前 Release 页面：
-
-- `https://github.com/is-coco/Coco_Dense/releases`
-
-当前保留的安装包资产：
-
-- macOS Apple Silicon：`Coco.Dense-0.1.0-arm64.dmg`
-- macOS Apple Silicon：`Coco.Dense-0.1.0-arm64.zip`
-- Windows 安装包：`Coco.Dense-0.1.0-Setup.exe`
-
----
-
-## 技术栈
-
-| 模块 | 技术 |
-|------|------|
-| 桌面运行时 | Electron 34 |
-| 前端 | HTML / CSS / JavaScript（原生） |
-| 加密 | Node.js `crypto` |
-| 搜索拼音 | `pinyin-pro` |
-| 打包 | `electron-builder` |
-| 发布 | GitHub Actions + GitHub Releases |
-
----
-
-## 项目结构
-
-```text
-.
-├── assets/                    # 图标与静态资源
-├── platforms/
-│   ├── mac/
-│   │   ├── builder.json       # macOS 打包配置
-│   │   └── config.js          # macOS 平台文案 / 能力配置
-│   └── win/
-│       ├── builder.json       # Windows 打包配置
-│       └── config.js          # Windows 平台文案 / 能力配置
-├── shared/
-│   ├── build/
-│   │   └── common.json        # electron-builder 共用配置
-│   ├── renderer/
-│   │   ├── index.html         # 主界面
-│   │   ├── script.js          # 渲染层交互逻辑
-│   │   └── styles.css         # 界面样式
-│   ├── main.js                # 主进程核心逻辑
-│   └── preload.js             # 预加载桥接层
-├── main.js                    # 根入口，转发到 shared/main.js
-├── preload.js                 # 根入口，转发到 shared/preload.js
-├── package.json
-└── .github/workflows/release.yml
-```
-
----
-
-## 对后续 AI / 开发者的接管说明
-
-这是给新会话 AI 或新开发者看的重点：
-
-### 1. 先看哪里
-
-建议优先阅读这些文件：
-
-- `shared/main.js`
-- `shared/preload.js`
-- `shared/renderer/index.html`
-- `shared/renderer/script.js`
-- `platforms/mac/config.js`
-- `platforms/win/config.js`
-- `.github/workflows/release.yml`
-
-### 2. 代码分层约定
-
-- 业务逻辑优先放在 `shared/`
-- 只有平台专属行为才放到 `platforms/mac` 或 `platforms/win`
-- 根目录 `main.js` / `preload.js` 只是薄入口，不应堆积业务逻辑
-
-### 3. 哪些改动通常会双端同步
-
-- 条目结构
-- 文件夹逻辑
-- 搜索与筛选
-- 同步逻辑
-- 导入导出
-- 解锁流程
-- 更新页面 UI
-
-### 4. 哪些改动需要额外检查平台差异
-
-- 生物识别 / Touch ID / Windows 生物识别
-- 安装包格式
-- 自动更新安装方式
-- 系统权限调用
-- 窗口行为与系统 API
-- 图标与打包配置
-
-### 5. 当前发布规则
-
-- 打 tag `v*` 会触发 GitHub Actions
-- 构建阶段显式使用 `--publish never`
-- 只有最后的 `release` job 统一上传安装包
-- 目前 Release 只保留 `.dmg`、`.zip`、`.exe`
-
-### 6. 本地测试习惯
-
-本项目当前协作习惯是：
-
-- 修改完成后构建 mac 目录版：`npm run dist:mac:dir`
-- 覆盖安装到：`/Applications/Coco Dense.app`
-- 再直接打开应用验证
-
----
-
-## 本地开发
-
-```bash
-npm install
+```sh
+npm ci
+npm test
+node scripts/native-smoke.cjs --capture --roundtrip
 npm start
 ```
 
----
+| 构建目标 | 命令 |
+| --- | --- |
+| Windows x64 解压版 | `npm run dist:win:zip` |
+| Windows x64 安装包 | `npm run dist:win -- --x64 --publish never` |
+| macOS 应用目录 | `npm run dist:mac:dir -- --publish never` |
+| macOS DMG 与 ZIP | `npm run dist:mac -- --publish never` |
+| Android 调试版与测试 | 参见 [Android 指南](android/README.md) |
 
-## 构建命令
+[查看最近的验证和测试包](https://github.com/kingcoco999/Coco_Dense/actions/workflows/verify.yml)。打开一次成功的运行，在 Artifacts 里下载 Windows x64 安装包、macOS ARM64 ZIP、Android QA 包或合成数据界面截图。自动构建的附件保留 7 天。Android QA 包使用临时调试签名，跨次构建可能无法直接覆盖安装。
 
-### macOS
+Windows 安装包和 macOS 安装镜像在对应的原生系统构建。Verify 工作流只做验证。发布时推送与 `package.json` 对应的版本标签，例如 `v0.3.0`。三端构建和校验都成功后，发布流程才会在同一版 GitHub Release 附上安装包、校验值和中文更新日志。Android 正式签名使用仓库密钥。
 
-```bash
-npm run dist:mac
-```
+## 代码入口
 
-只生成本地可直接覆盖测试的 `.app` 目录：
+- [桌面主进程](shared/main.js) 管理解锁会话、保险箱及系统交互。文件落盘、同步合并和更新校验分别在 `shared/main-storage.js`、`shared/main-sync.js` 和 `shared/main-update.js`。
+- [桌面界面](shared/renderer/index.html) 包含双栏工作区、[搜索预览](shared/renderer/entry-preview.js)、[密码生成器](shared/renderer/password-generator.js)、[大字查看](shared/renderer/large-type.js)和[备份恢复](shared/renderer/backup-restore.js)。
+- [Android](android/) 使用 Kotlin 与 Jetpack Compose。跨端样本由 [fixtures](android/fixtures/) 下的脚本在测试时生成，使用虚构数据。
+- [验证记录](docs/VERIFICATION.md) 列出测量口径、未测范围和真机验收清单。[版本变化](CHANGELOG.md) 保留旧版记录。
 
-```bash
-npm run dist:mac:dir
-```
-
-### Windows
-
-生成安装包：
-
-```bash
-npm run dist:win
-```
-
-生成本地便携构建：
-
-```powershell
-npm run dist:unpacked
-```
-
----
-
-## 发布流程
-
-```bash
-# 1. 修改版本号
-npm version 0.1.1 --no-git-tag-version
-
-# 2. 提交代码
-git add .
-git commit -m "Release v0.1.1"
-
-# 3. 推送主分支
-git push origin main
-
-# 4. 打 tag 并推送
-git tag v0.1.1
-git push origin v0.1.1
-```
-
-GitHub Actions 会自动：
-
-- 构建 macOS 安装包
-- 构建 Windows 安装包
-- 创建 / 更新对应 Release
-
----
-
-## 版本日志
-
-版本日志已单独整理到：
-
-- [CHANGELOG.md](./CHANGELOG.md)
-
----
-
-## 许可证
-
-当前仓库默认按私有项目协作方式维护。若后续准备开放源码或商业化，建议再单独补充正式许可证文本。
+本项目由 [Coco_Dense 桌面分支](https://github.com/kingcoco999/Coco_Dense/tree/d0c0b5680a4a8eeb1b9ad9150b1f3d42403acf4b) 和 [Android 分支](https://github.com/kingcoco999/Coco_Dense/tree/d3a9678bebff4888b55b33ba4966d3480ad41254/android) 的代码整合而来。保留 [Tabler 图标许可](android/third-party/Tabler-Icons-LICENSE.txt)。
