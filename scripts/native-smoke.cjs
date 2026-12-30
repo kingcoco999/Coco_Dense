@@ -11,6 +11,9 @@ const archive = process.argv.find(arg => arg.startsWith("--asar="))?.slice(7);
 const root = archive ? path.resolve(workspace,archive) : workspace;
 const capture = process.argv.includes("--capture");
 const roundtrip = process.argv.includes("--roundtrip");
+// A hosted Mac can spend over a minute resizing and capturing the full UI tour.
+// Keep individual interaction deadlines and the separate disk round trip strict.
+const smokeTimeoutMs = (useDisk) => capture && !useDisk ? 180000 : 45000;
 const motion = capture && process.env.DENSE_CAPTURE_MOTION === "true";
 const scale = process.argv.find(arg => /^--scale=(1\.25|1\.5)$/.test(arg))?.slice(8);
 
@@ -39,7 +42,7 @@ function launch(useDisk) {
     const env = { ...process.env, DENSE_SMOKE_PROFILE: profile };
     delete env.ELECTRON_RUN_AS_NODE;
     const child = spawnSync(require(dir), args, {
-      env, stdio: "inherit", timeout: 60000, killSignal: "SIGKILL",
+      env, stdio: "inherit", timeout: smokeTimeoutMs(useDisk) + 15000, killSignal: "SIGKILL",
     });
     if (child.error) throw child.error;
     assert.equal(child.status, 0, "Electron exited with " + (child.signal || child.status));
@@ -1067,6 +1070,7 @@ if (!process.versions.electron) {
   };
   process.on("uncaughtException", fail);
   process.on("unhandledRejection", fail);
-  setTimeout(() => fail(Error("Electron smoke timeout after 45s")), 45000);
+  const timeoutMs = smokeTimeoutMs(roundtrip);
+  setTimeout(() => fail(Error(`Electron smoke timeout after ${timeoutMs / 1000}s`)), timeoutMs);
   run(electron, process.env.DENSE_SMOKE_PROFILE, fail).then(() => electron.app.exit(0), fail);
 }
