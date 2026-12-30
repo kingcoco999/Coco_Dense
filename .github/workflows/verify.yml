@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -37,6 +37,7 @@ jobs:
       - if: runner.os == 'macOS'
         run: |
           npm run dist:mac:dir -- --arm64 --publish never
+          lipo "dist/mac-arm64/Coco_Dense.app/Contents/MacOS/Coco_Dense" -verify_arch arm64
           version=$(node -p 'require("./package.json").version')
           ditto -c -k --keepParent "dist/mac-arm64/Coco_Dense.app" "dist/Coco_Dense-$version-mac-arm64.zip"
       - name: Compare packaged application with source and check for stray data

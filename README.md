@@ -106,7 +106,9 @@ npm start
 
 [查看最近的验证和测试包](https://github.com/kingcoco999/Coco_Dense/actions/workflows/verify.yml)。打开一次成功的运行，在 Artifacts 里下载 Windows x64 安装包、macOS ARM64 ZIP、Android QA 包或合成数据界面截图。自动构建的附件保留 7 天。Android QA 包使用临时调试签名，跨次构建可能无法直接覆盖安装。
 
-Windows 安装包和 macOS 安装镜像在对应的原生系统构建。Verify 工作流只做验证。发布时推送与 `package.json` 对应的版本标签，例如 `v0.3.0`。三端构建和校验都成功后，发布流程才会在同一版 GitHub Release 附上安装包、校验值和中文更新日志。Android 正式签名使用仓库密钥。
+Windows 安装包和 macOS 安装镜像在对应的原生系统构建。Verify 工作流只做验证。Android 正式签名使用仓库密钥。
+
+在 [发布工作流](https://github.com/kingcoco999/Coco_Dense/actions/workflows/release.yml) 选择 `main`，可按排队情况更换 macOS 构建机，安装包始终面向 Apple 芯片。留空 `publish_tag` 只构建。正式发布时输入与 `package.json` 对应的版本标签，例如 `v0.3.0`，也可以直接推送该标签触发发布。三端校验全部通过后，安装包、校验值和中文更新日志会一起公开。
 
 ## 代码入口
 
